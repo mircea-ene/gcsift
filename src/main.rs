@@ -14,7 +14,7 @@ use gcsift::stats::{Summary, summarize};
 /// Says what is wrong in a JVM garbage collection log, and what to try.
 ///
 /// A replacement for GCViewer on the command line. Reads the unified logs of JDK 9 and later.
-/// Does not support JDK 8 logs. G1 is the only collector supported so far.
+/// Supports G1, Parallel and Serial. Does not support JDK 8 logs.
 #[derive(Parser)]
 #[command(version, verbatim_doc_comment)]
 struct Cli {
@@ -31,8 +31,8 @@ enum Command {
 
 /// Explain a log: problems, what to try, and pause statistics
 ///
-/// Reads unified logs of JDK 9 and later, written by G1. Does not support JDK 8 logs. To get all
-/// figures, log with
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel or Serial. Does not support
+/// JDK 8 logs. To get all figures, log with
 ///
 ///   -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
 #[derive(Args)]
@@ -54,8 +54,8 @@ struct ReportArgs {
 /// Prints PASS or FAIL for each limit. Exit code 0: all pass. 1: a limit fails, also when the log
 /// lacks the data to judge it. 2: the command or the log cannot be read.
 ///
-/// Reads unified logs of JDK 9 and later, written by G1. Does not support JDK 8 logs. To get all
-/// figures, log with
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel or Serial. Does not support
+/// JDK 8 logs. To get all figures, log with
 ///
 ///   -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
 #[derive(Args)]
@@ -85,7 +85,8 @@ struct CheckArgs {
 /// Exit code 0: compared. 1: --fail-above is given and something is worse or cannot be compared.
 /// 2: the command or a log cannot be read.
 ///
-/// Reads unified logs of JDK 9 and later, written by G1. Does not support JDK 8 logs.
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel or Serial. Does not support
+/// JDK 8 logs.
 #[derive(Args)]
 #[command(verbatim_doc_comment)]
 struct CompareArgs {

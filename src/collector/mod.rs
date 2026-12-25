@@ -1,6 +1,9 @@
 //! One parser per collector, and how to tell collectors apart.
 
 mod g1;
+mod generational;
+
+pub(crate) use generational::{are_nested, join_nested};
 
 use crate::line::{Line, parse_decimal, parse_digits};
 use crate::model::{Collector, Error, Heap, Log};
@@ -14,6 +17,7 @@ pub(crate) trait CollectorParser {
 pub(crate) fn parser_for(collector: Collector) -> Result<Box<dyn CollectorParser>, Error> {
     match collector {
         Collector::G1 => Ok(Box::new(g1::G1Parser::default())),
+        Collector::Parallel | Collector::Serial => Ok(Box::new(generational::GenerationalParser)),
         other => Err(Error::UnsupportedCollector(other.to_string())),
     }
 }
@@ -38,7 +42,22 @@ pub(crate) fn from_banner(msg: &str) -> Option<Result<Collector, Error>> {
 /// Recognizes a collector by text no other collector logs, for files that lost their first lines.
 pub(crate) fn from_event(l: &Line) -> Option<Collector> {
     l.gc_id?;
-    g1::is_g1_only(l.msg).then_some(Collector::G1)
+    let is_any = |starts: [&str; 2]| starts.iter().any(|start| l.msg.starts_with(start));
+    if g1::is_g1_only(l.msg) {
+        Some(Collector::G1)
+    } else if is_any(generational::PARALLEL_GENERATIONS) {
+        Some(Collector::Parallel)
+    } else if is_any(generational::SERIAL_GENERATIONS) {
+        Some(Collector::Serial)
+    } else {
+        None
+    }
+}
+
+/// Whether the collector can log a full GC inside a young GC. The application stops once for both.
+/// Without a collector, whether the log may be from one that can.
+pub(crate) fn nests_full_gcs(collector: Option<Collector>) -> bool {
+    collector.is_none_or(|collector| collector == Collector::Serial)
 }
 
 /// Whether this says, before the end of a pause, that its evacuation failed.
@@ -49,6 +68,23 @@ pub(crate) fn is_evacuation_failure(msg: &str) -> bool {
 /// Whether this claims to be a completed pause or concurrent phase.
 pub(crate) fn looks_timed(msg: &str) -> bool {
     (msg.starts_with("Pause") || msg.starts_with("Concurrent")) && msg.ends_with("ms")
+}
+
+/// The text and duration of a completed event. Counts a line that only looks like one.
+fn read_timed<'a>(l: &Line<'a>, out: &mut Log) -> Option<(&'a str, f64)> {
+    // The JVM puts an id on every event; without one it is application output.
+    l.gc_id?;
+    let timed = split_timed(l.msg);
+    if timed.is_none() && looks_timed(l.msg) {
+        count_unread(out, l.msg);
+    }
+    timed
+}
+
+/// Counts a line that looks like a completed event and matches no rule.
+fn count_unread(out: &mut Log, msg: &str) {
+    out.unrecognized += 1;
+    out.unread_pauses += u64::from(msg.starts_with("Pause"));
 }
 
 /// Splits a completed `Pause ... 0.5ms` or `Concurrent ... 5.1ms` message into text and duration.

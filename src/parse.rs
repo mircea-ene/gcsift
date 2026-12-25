@@ -18,6 +18,10 @@ const UNNAMED_PAUSE: &str = "a pause";
 /// JVM that writes to the same stream.
 const MAX_ABANDONED: usize = 16;
 
+/// How much text is kept until a line gives the collector away. Enough for 100,000 pauses of a
+/// rotated log that lost its first file and has the banner of a later JVM.
+const MAX_HELD_BYTES: usize = 16 << 20;
+
 /// How often an earlier sequence of GC ids must go on before the log counts as mixed. JVMs that
 /// write to one stream take turns all the time; fewer can come from logs joined by hand.
 const MIN_RETURNS_OF_A_MIX: u32 = 3;
@@ -63,8 +67,12 @@ struct Reader {
     collector: Option<Collector>,
     /// `None` until the current run has an event line for it.
     parser: Option<Box<dyn CollectorParser>>,
-    /// Completed pauses from before the collector was known, with their run.
-    held: Vec<(u32, String)>,
+    /// Completed events from before the collector was known.
+    held: VecDeque<HeldLine>,
+    held_bytes: usize,
+    /// How many were too many to keep, and how many of these are pauses.
+    dropped: u64,
+    dropped_pauses: u64,
     run: Run,
     finished: Vec<FinishedRun>,
     /// How many events were there at the last line that surely belonged to the current run.
@@ -89,6 +97,15 @@ struct Reader {
     sequences: Sequences,
     /// How often an earlier sequence of GC ids went on.
     returns: u32,
+    /// Whether the latest collection did that.
+    has_just_returned: bool,
+}
+
+struct HeldLine {
+    run: u32,
+    raw: String,
+    /// Whether the line ends a pause that had started before the event before it.
+    is_open_around: bool,
 }
 
 struct OpenPause {
@@ -104,6 +121,22 @@ impl OpenPause {
     fn is(&self, gc_id: u64, name: &str) -> bool {
         self.gc_id == gc_id && self.name == name
     }
+
+    fn end(self, is_late: bool) -> EndedPause {
+        EndedPause {
+            file: self.file,
+            evacuation_failed: self.evacuation_failed,
+            is_late,
+        }
+    }
+}
+
+struct EndedPause {
+    /// The number of the file it started in.
+    file: usize,
+    evacuation_failed: bool,
+    /// Whether another pause started after it.
+    is_late: bool,
 }
 
 impl Reader {
@@ -131,7 +164,10 @@ impl Reader {
             },
             collector: None,
             parser: None,
-            held: Vec::new(),
+            held: VecDeque::new(),
+            held_bytes: 0,
+            dropped: 0,
+            dropped_pauses: 0,
             run: Run::new(true),
             finished: Vec::new(),
             settled_events: 0,
@@ -148,6 +184,7 @@ impl Reader {
             gap_warnings: Warnings::default(),
             sequences: Sequences::default(),
             returns: 0,
+            has_just_returned: false,
         }
     }
 
@@ -222,15 +259,7 @@ impl Reader {
             self.log.unrecognized += 1;
             self.log.unread_pauses += u64::from(event.starts_with("Pause"));
         }
-        // Application output can quote a GC line.
-        if let Some(gc_id) = l.gc_id
-            && (l.has_gc_tag() || self.run.tagged == Some(false))
-            && is_whole_pause_end(l.msg)
-            && self.sequences.add(gc_id, l)
-        {
-            self.returns += 1;
-        }
-        let mut evacuation_failed = false;
+        let mut ended = None;
         // A start line that is cut before it says what starts.
         if is_partial
             && l.has_tag("start")
@@ -240,7 +269,7 @@ impl Reader {
             self.log.may_have_gc = true;
             self.start_pause(l.gc_id.unwrap_or(u64::MAX), UNNAMED_PAUSE, true);
         } else if let Some(gc_id) = l.gc_id {
-            evacuation_failed = self.track_pause(gc_id, l.msg, is_partial);
+            ended = self.track_pause(gc_id, l.msg, is_partial);
         }
         if self.log.jdk.is_none() {
             self.log.jdk = parse_version(l.msg);
@@ -256,58 +285,112 @@ impl Reader {
             return Ok(());
         }
 
+        let is_nested = self.event_or_held_line(raw, l, ended.as_ref())?;
+        if let Some(pause) = ended.filter(|p| p.is_late && !is_nested) {
+            // A JVM stops for a pause, so within a file only another JVM's lines can come between
+            // its two. Files in the wrong order can put any lines there.
+            self.log.mixed |= pause.file == self.files;
+        }
+        // Application output can quote a GC line.
+        let is_quoted = !l.has_gc_tag() && self.run.tagged != Some(false);
+        if let Some(gc_id) = l.gc_id
+            && !is_quoted
+            && is_whole_pause_end(l.msg)
+        {
+            if !is_nested {
+                self.has_just_returned = self.sequences.add(gc_id, l);
+                self.returns += u32::from(self.has_just_returned);
+            } else if gc_id == 0 && self.has_just_returned {
+                // The ids of a nested pair are not in order, so this one is not added, and shows
+                // that the one before it was its JVM's first collection. That continues nothing.
+                self.has_just_returned = false;
+                self.returns -= 1;
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads an event, or keeps its line until the collector is known. `ended` is the pause that
+    /// ends here. Says whether another one was nested in it, which makes them one.
+    fn event_or_held_line(
+        &mut self,
+        raw: &str,
+        l: &Line,
+        ended: Option<&EndedPause>,
+    ) -> Result<bool, Error> {
+        let is_open_around = ended.is_some_and(|p| p.is_late);
         if self.collector.is_none() {
             let Some(found) = collector::from_event(l) else {
-                if l.gc_id.is_some() && collector::looks_timed(l.msg) {
-                    self.held.push((self.log.runs, raw.to_string()));
-                }
-                return Ok(());
+                return Ok(l.gc_id.is_some()
+                    && collector::looks_timed(l.msg)
+                    && self.hold(raw, l, is_open_around));
             };
             self.found_collector(found)?;
         }
         let known = self.log.events.len();
-        self.event_line(l)?;
-        if evacuation_failed && let Some(event) = self.log.events.get_mut(known) {
+        let is_nested = self.event_line(l, is_open_around)?;
+        if ended.is_some_and(|p| p.evacuation_failed)
+            && let Some(event) = self.log.events.get_mut(known)
+        {
             event
                 .evacuation_failure
                 .get_or_insert(EvacuationFailure::Space);
         }
         self.note_settled_events();
-        Ok(())
+        Ok(is_nested)
     }
 
-    /// Follows pauses from their `gc,start` line to the line with their length. Says whether this
-    /// is the end of one whose evacuation failed. The parser of a mixed log does not know: it is
-    /// replaced when another JVM's lines come between.
-    fn track_pause(&mut self, gc_id: u64, msg: &str, is_partial: bool) -> bool {
+    /// Keeps the line of an event until the collector is known. Says whether the event before it
+    /// was nested in this one.
+    fn hold(&mut self, raw: &str, l: &Line, is_open_around: bool) -> bool {
+        let run = self.log.runs;
+        let is_nested = self.held.back().is_some_and(|before| {
+            before.run == run && collector::are_nested(&parse_line(&before.raw), l, is_open_around)
+        });
+        self.held_bytes += raw.len() + size_of::<HeldLine>();
+        self.held.push_back(HeldLine {
+            run,
+            raw: raw.to_string(),
+            is_open_around,
+        });
+        while self.held_bytes > MAX_HELD_BYTES
+            && let Some(oldest) = self.held.pop_front()
+        {
+            self.held_bytes -= oldest.raw.len() + size_of::<HeldLine>();
+            self.dropped += 1;
+            self.dropped_pauses += u64::from(parse_line(&oldest.raw).msg.starts_with("Pause"));
+        }
+        is_nested
+    }
+
+    /// Follows pauses from their `gc,start` line to the line with their length. Returns the pause
+    /// that ends here, if its start was seen. Whether its evacuation failed is noted because the
+    /// parser of a mixed log does not know: it is replaced when another JVM's lines come between.
+    fn track_pause(&mut self, gc_id: u64, msg: &str, is_partial: bool) -> Option<EndedPause> {
         if collector::is_evacuation_failure(msg) {
             let mut started = self.abandoned.iter_mut().chain(&mut self.open_pause).rev();
             if let Some(pause) = started.find(|p| p.gc_id == gc_id && p.name != "Pause Full") {
                 pause.evacuation_failed = true;
             }
-            return false;
+            return None;
         }
         // A cut line may not even have the whole word.
         let is_pause =
             msg.starts_with("Pause") || (is_partial && !msg.is_empty() && "Pause".starts_with(msg));
         if !is_pause {
-            return false;
+            return None;
         }
         let name = pause_name(msg);
         if !collector::looks_timed(msg) {
             self.start_pause(gc_id, name, is_partial);
         } else if self.open_pause.as_ref().is_some_and(|p| p.is(gc_id, name)) {
-            return self.open_pause.take().is_some_and(|p| p.evacuation_failed);
+            return self.open_pause.take().map(|p| p.end(false));
         } else if let Some(at) = self.abandoned.iter().rposition(|p| p.is(gc_id, name)) {
-            let pause = self.abandoned.remove(at);
-            // A JVM stops for a pause, so within a file only another JVM's lines can come between
-            // its two. Files in the wrong order can put any lines there.
-            self.log.mixed |= pause.as_ref().is_some_and(|p| p.file == self.files);
-            return pause.is_some_and(|p| p.evacuation_failed);
+            return self.abandoned.remove(at).map(|p| p.end(true));
         } else {
             self.abandon_open_pause();
         }
-        false
+        None
     }
 
     fn start_pause(&mut self, gc_id: u64, name: &'static str, is_partial: bool) {
@@ -316,6 +399,7 @@ impl Reader {
             && self
                 .open_pause
                 .as_ref()
+                .or(self.outer_pause())
                 .is_some_and(|p| p.gc_id == gc_id && (p.name == name || name == UNNAMED_PAUSE));
         if !is_its_end {
             self.abandon_open_pause();
@@ -329,9 +413,28 @@ impl Reader {
         }
     }
 
+    /// The latest pause that may have had another one nested in it.
+    fn outer_pause(&self) -> Option<&OpenPause> {
+        let last = self.abandoned.back()?;
+        (collector::nests_full_gcs(self.collector) && last.name == "Pause Young").then_some(last)
+    }
+
+    /// Takes the open pause. The one around it, if any, was the same stop, so that is forgotten.
+    fn take_open_pause(&mut self) -> Option<OpenPause> {
+        let pause = self.open_pause.take()?;
+        let is_nested = pause.name == "Pause Full"
+            && self.outer_pause().is_some_and(|outer| {
+                outer.run == pause.run && outer.gc_id.checked_add(1) == Some(pause.gc_id)
+            });
+        if is_nested {
+            self.abandoned.pop_back();
+        }
+        Some(pause)
+    }
+
     /// Gives up waiting for the end of the open pause, if there is one. It may still come.
     fn abandon_open_pause(&mut self) {
-        let Some(pause) = self.open_pause.take() else {
+        let Some(pause) = self.take_open_pause() else {
             return;
         };
         self.abandoned.push_back(pause);
@@ -360,10 +463,11 @@ impl Reader {
 
     /// Records all pauses that are still waiting for their end, at the end of the input.
     fn record_waiting_pauses(&mut self) {
+        let open = self.take_open_pause();
         for pause in std::mem::take(&mut self.abandoned) {
             self.record_unfinished(&pause, false);
         }
-        if let Some(pause) = self.open_pause.take() {
+        if let Some(pause) = open {
             self.record_unfinished(&pause, true);
         }
     }
@@ -510,12 +614,21 @@ impl Reader {
         self.parser = Some(collector::parser_for(found)?);
 
         let current = self.log.runs;
-        for (run, raw) in std::mem::take(&mut self.held) {
-            if run != self.log.runs {
+        for held in std::mem::take(&mut self.held) {
+            if held.run != self.log.runs {
                 self.parser = None;
-                self.log.runs = run;
+                self.log.runs = held.run;
             }
-            self.event_line(&parse_line(&raw))?;
+            self.event_line(&parse_line(&held.raw), held.is_open_around)?;
+        }
+        if self.dropped > 0 {
+            self.log.unrecognized += self.dropped;
+            self.log.unread_pauses += self.dropped_pauses;
+            self.log.warnings.push(format!(
+                "The log names its collector so late that {} before that could not be kept, so \
+                 the numbers lack them. Add the first file of the log.",
+                count(self.dropped, "GC line")
+            ));
         }
         if self.log.runs != current {
             self.parser = None;
@@ -524,7 +637,8 @@ impl Reader {
         Ok(())
     }
 
-    fn event_line(&mut self, l: &Line) -> Result<(), Error> {
+    /// Says whether the event before this one was nested in it, which makes them one.
+    fn event_line(&mut self, l: &Line, is_open_around: bool) -> Result<bool, Error> {
         if self.parser.is_none()
             && let Some(collector) = self.collector
         {
@@ -536,9 +650,11 @@ impl Reader {
             if self.log.events.len() > known {
                 self.events_have_uptime |= l.uptime.is_some();
                 self.events_have_date |= l.uptime.is_none() && l.wall.is_some();
+                return Ok(collector::nests_full_gcs(self.collector)
+                    && collector::join_nested(&mut self.log.events, is_open_around));
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     fn finish(mut self) -> Result<Log, Error> {
@@ -590,9 +706,7 @@ impl Reader {
                 ..self.log
             }),
             None if !self.saw_text => Err(Error::Empty),
-            None if !self.held.is_empty() => {
-                Err(Error::UnsupportedCollector("not identified".to_string()))
-            }
+            None if !self.held.is_empty() => Err(Error::UnknownCollector),
             None => Err(Error::NotGcLog),
         }
     }

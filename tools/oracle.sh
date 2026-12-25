@@ -45,9 +45,16 @@ known_errors() {
     if grep -qF 'Using The Z Garbage Collector' "$1"; then
         known_error "$1" 'Pause .*ms$' "it misreads ZGC pauses"
     fi
-    if grep -qF 'Using Serial' "$1"; then
-        known_error "$1" 'Pause Full .*ms$' \
-            "on older JDKs it counts a full GC nested in a young GC twice"
+    local nested
+    # The full GC ends first and has the next id.
+    nested=$(awk 'match($0, /GC\([0-9]+\) Pause (Young|Full) .*ms$/) {
+        id = substr($0, RSTART + 3) + 0
+        if ($0 ~ /Pause Young/ && full == id + 1) n++
+        full = $0 ~ /Pause Full/ ? id : -1
+    } END { print n + 0 }' "$1")
+    if [ "$nested" -gt 0 ]; then
+        echo "  known GCViewer error, $nested pairs in this log: it counts a full GC nested in a young GC twice"
+        explained=1
     fi
     if [ "$explained" = 1 ]; then
         echo "  any difference beyond those lines is unexplained"

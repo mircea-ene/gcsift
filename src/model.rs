@@ -156,6 +156,12 @@ pub enum Error {
     LegacyFormat,
     #[error("no JVM GC logging found")]
     NotGcLog,
+    /// Pauses that several collectors log alike.
+    #[error(
+        "cannot tell which collector wrote this log, because its first lines are missing; \
+         add the first file of the log, or log with -Xlog:gc*"
+    )]
+    UnknownCollector,
     #[error("unsupported collector: {0}")]
     UnsupportedCollector(String),
 }

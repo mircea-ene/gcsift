@@ -333,9 +333,11 @@ fn truncated_gzip_keeps_what_was_read() {
     assert_eq!(log.events, whole.events[..log.events.len()]);
     assert_eq!(log.unrecognized, 0);
     assert_eq!(
-        log.warnings,
-        ["gc.log.gz is cut off. Everything before the cut was read."]
+        log.warnings[0],
+        "gc.log.gz is cut off. Everything before the cut was read."
     );
+    // The cut may be inside a pause.
+    assert_eq!(log.warnings.len(), 1 + log.unfinished.len());
 
     // Nothing readable at all is still an error.
     let paths = write(&dir, &[("gc.log.gz", &packed[..5])]);

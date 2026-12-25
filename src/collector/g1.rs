@@ -1,6 +1,6 @@
 //! G1. Line formats ported from GCToolKit's `UnifiedG1GCPatterns`.
 
-use super::{CollectorParser, looks_timed, split_group, split_heap, split_timed};
+use super::{CollectorParser, count_unread, read_timed, split_group, split_heap};
 use crate::line::Line;
 use crate::model::{EvacuationFailure, Event, Heap, Kind, Log};
 
@@ -61,10 +61,7 @@ impl CollectorParser for G1Parser {
         if l.msg.starts_with("Concurrent refinement times:") {
             return;
         }
-        let Some((text, duration_ms)) = split_timed(l.msg) else {
-            if looks_timed(l.msg) {
-                count_unread(out, l.msg);
-            }
+        let Some((text, duration_ms)) = read_timed(l, out) else {
             return;
         };
         if is_cycle_phase(text) {
@@ -95,12 +92,6 @@ impl CollectorParser for G1Parser {
             },
         });
     }
-}
-
-/// Counts a line that looks like a completed event and matches no rule.
-fn count_unread(out: &mut Log, msg: &str) {
-    out.unrecognized += 1;
-    out.unread_pauses += u64::from(msg.starts_with("Pause"));
 }
 
 fn is_cycle_phase(text: &str) -> bool {

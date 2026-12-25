@@ -865,3 +865,64 @@ fn check_does_not_pass_a_throughput_computed_from_a_mix() {
     assert!(out.contains("several JVMs"), "{out}");
     assert_eq!(err.lines().count(), 1, "{err}");
 }
+
+#[test]
+fn every_command_reads_parallel_and_serial_logs() {
+    let run = |args: &[&str]| {
+        let output = gcsift().args(args).output().unwrap();
+        let out = String::from_utf8(output.stdout).unwrap();
+        (output.status.code().unwrap(), out)
+    };
+    for (name, jdk25) in [
+        ("parallel.log", "parallel_jdk25.log"),
+        ("serial.log", "serial_jdk25.log"),
+    ] {
+        let [path, other] = [name, jdk25].map(|name| fixture(name).display().to_string());
+        assert_eq!(run(&["check", &path, "--max-pause", "1s"]).0, 0);
+        let (code, out) = run(&["check", &path, "--max-full-gcs", "0"]);
+        assert_eq!(code, 1);
+        assert!(out.starts_with("FAIL  full GCs: "), "{out}");
+        let (code, out) = run(&["compare", &path, &other]);
+        assert_eq!(code, 0);
+        assert!(out.contains("P99"), "{out}");
+        let (code, out) = run(&["report", &path, "--format", "html"]);
+        assert_eq!(code, 0);
+        assert!(!out.contains("G1"), "{name}");
+    }
+}
+
+#[test]
+fn help_names_the_supported_collectors() {
+    for args in [
+        &["--help"][..],
+        &["report", "--help"],
+        &["check", "--help"],
+        &["compare", "--help"],
+    ] {
+        let output = gcsift().args(args).output().unwrap();
+        let help = String::from_utf8(output.stdout).unwrap();
+        for collector in ["G1", "Parallel", "Serial"] {
+            assert!(help.contains(collector), "{args:?}: {help}");
+        }
+    }
+}
+
+#[test]
+fn a_jvm_killed_in_a_nested_serial_pause_fails_the_check() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = "\
+[0.005s][info][gc] Using Serial
+[12.188s][info][gc,start] GC(112) Pause Young (Allocation Failure)
+[12.188s][info][gc,start] GC(113) Pause Full (Allocation Failure)
+";
+    let path = write_log(dir.path(), "gc.log", text);
+    let output = gcsift()
+        .arg("check")
+        .arg(path)
+        .args(["--max-pause", "1s"])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+    let out = String::from_utf8(output.stdout).unwrap();
+    assert!(out.contains("the log ends inside Pause Full"), "{out}");
+}

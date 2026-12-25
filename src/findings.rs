@@ -32,7 +32,7 @@ pub struct Finding {
 
 /// The findings for a log and its summary, most severe first.
 pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
-    let mut found = full_gcs(log);
+    let mut found = full_gcs(log, s);
     let others = [
         heap_after_full_gc(log),
         lack_of_space(log),
@@ -77,7 +77,7 @@ impl Reason {
 }
 
 /// One finding for each reason.
-fn full_gcs(log: &Log) -> Vec<Finding> {
+fn full_gcs(log: &Log, s: &Summary) -> Vec<Finding> {
     [
         Reason::Heap,
         Reason::Metaspace,
@@ -90,7 +90,7 @@ fn full_gcs(log: &Log) -> Vec<Finding> {
         let events: Vec<&Event> = full_pauses(log)
             .filter(|e| Reason::of(e) == reason)
             .collect();
-        (!events.is_empty()).then(|| full_gcs_for(reason, &events, log.collector))
+        (!events.is_empty()).then(|| full_gcs_for(reason, &events, log, s))
     })
     .collect()
 }
@@ -99,17 +99,27 @@ fn full_pauses(log: &Log) -> impl Iterator<Item = &Event> {
     log.events.iter().filter(|e| e.kind == Kind::Full)
 }
 
-fn full_gcs_for(reason: Reason, events: &[&Event], collector: Collector) -> Finding {
+/// Whether full GCs are how the collector cleans its old generation. The others do that while the
+/// application runs, so for them a full GC for lack of room is a failure.
+fn has_ordinary_full_gcs(collector: Collector) -> bool {
+    matches!(collector, Collector::Parallel | Collector::Serial)
+}
+
+fn full_gcs_for(reason: Reason, events: &[&Event], log: &Log, s: &Summary) -> Finding {
     let number = count(events.len(), "full GC");
-    // Parallel and Serial do a full GC whenever metaspace has grown past a threshold, so one is
-    // normal. The others grow it without a full GC until they reach the limit.
-    let is_metaspace_limit = reason == Reason::Metaspace
-        && !matches!(collector, Collector::Parallel | Collector::Serial);
+    let mut evidence = length(events);
+    if reason != Reason::SystemGc {
+        // For that, the title says it already.
+        evidence.push_str(&format!(" {}", causes(events)));
+    }
     let (severity, title, advice) = match reason {
+        Reason::Heap if has_ordinary_full_gcs(log.collector) => {
+            return old_collections(events, evidence, log, s);
+        }
         Reason::Heap => (
             Severity::Critical,
             format!("{number} stopped the application"),
-            match collector {
+            match log.collector {
                 Collector::G1 => {
                     "Raise -Xmx, or start marking earlier with -XX:-G1UseAdaptiveIHOP and a \
                      lower -XX:InitiatingHeapOccupancyPercent (default 45)."
@@ -117,45 +127,11 @@ fn full_gcs_for(reason: Reason, events: &[&Event], collector: Collector) -> Find
                 _ => "Raise -Xmx, or reduce how much the application keeps in memory.",
             },
         ),
-        Reason::Metaspace => {
-            let title = format!("{number} to free metaspace");
-            let is_repeated = events.windows(2).any(|pair| pair[0].run == pair[1].run);
-            let is_last_resort = events
-                .iter()
-                .any(|e| e.cause.as_deref() == Some(METASPACE_LAST_RESORT));
-            let is_severe = is_repeated || is_last_resort;
-            if is_metaspace_limit {
-                (
-                    if is_severe {
-                        Severity::Critical
-                    } else {
-                        Severity::Warning
-                    },
-                    title,
-                    "Raise -XX:MaxMetaspaceSize, or -XX:CompressedClassSpaceSize if the class \
-                     space is what is full. If metaspace keeps growing, look for a class loader \
-                     leak.",
-                )
-            } else if is_severe {
-                (
-                    Severity::Critical,
-                    title,
-                    "Raise -XX:MetaspaceSize, and -XX:MaxMetaspaceSize if it is set. If these GCs \
-                     go on after startup, look for a class loader leak.",
-                )
-            } else {
-                (
-                    Severity::Info,
-                    title,
-                    "One during startup is normal. To avoid it, raise -XX:MetaspaceSize, and \
-                     -XX:MaxMetaspaceSize if it is set.",
-                )
-            }
-        }
+        Reason::Metaspace => return metaspace_gcs(events, evidence, log),
         Reason::SystemGc => (
             Severity::Info,
             format!("{number} requested by System.gc()"),
-            match collector {
+            match log.collector {
                 Collector::G1 | Collector::Shenandoah => {
                     "Find the caller, or use -XX:+ExplicitGCInvokesConcurrent to collect without \
                      a long pause."
@@ -176,33 +152,174 @@ fn full_gcs_for(reason: Reason, events: &[&Event], collector: Collector) -> Find
              -XX:-G1PeriodicGCInvokesConcurrent to collect without a long pause.",
         ),
     };
-    let total: f64 = events.iter().map(|e| e.duration_ms).sum();
-    let longest = events.iter().map(|e| e.duration_ms).fold(0.0, f64::max);
-    let length = if events.len() == 1 {
-        format!("It took {}.", millis(total))
-    } else {
-        format!(
-            "They took {} in total, the longest {}.",
-            millis(total),
-            millis(longest)
-        )
-    };
-    let mut evidence = match reason {
-        // The title says it already.
-        Reason::SystemGc => length,
-        _ => format!("{length} {}", causes(events)),
-    };
-    if is_metaspace_limit {
-        evidence.push_str(
-            " The metaspace limit was reached, so OutOfMemoryError: Metaspace may follow.",
-        );
-    }
     Finding {
         severity,
         title,
         evidence,
         advice: advice.to_string(),
     }
+}
+
+/// `It took 1.000 ms.`
+fn length(events: &[&Event]) -> String {
+    let total = total_ms(events);
+    if events.len() == 1 {
+        format!("It took {}.", millis(total))
+    } else {
+        format!(
+            "They took {} in total, the longest {}.",
+            millis(total),
+            millis(longest_ms(events))
+        )
+    }
+}
+
+fn total_ms(events: &[&Event]) -> f64 {
+    events.iter().map(|e| e.duration_ms).sum()
+}
+
+fn longest_ms(events: &[&Event]) -> f64 {
+    events.iter().map(|e| e.duration_ms).fold(0.0, f64::max)
+}
+
+fn metaspace_gcs(events: &[&Event], mut evidence: String, log: &Log) -> Finding {
+    /// Without a limit, a full GC comes each time metaspace has grown by two thirds from 21 MB,
+    /// so an application that only starts would have about 800 MB of classes at this number.
+    const MANY: usize = 8;
+
+    let mut per_run: HashMap<u32, usize> = HashMap::new();
+    for event in events {
+        *per_run.entry(event.run).or_default() += 1;
+    }
+    let most = per_run.into_values().max().unwrap_or(0);
+    let is_last_resort = events
+        .iter()
+        .any(|e| e.cause.as_deref() == Some(METASPACE_LAST_RESORT));
+    // The other collectors grow metaspace without a full GC until they reach the limit.
+    let is_limit = is_last_resort || !has_ordinary_full_gcs(log.collector);
+    let (severity, advice) = if is_limit {
+        evidence.push_str(
+            " The metaspace limit was reached, so OutOfMemoryError: Metaspace may follow.",
+        );
+        (
+            if is_last_resort || most > 1 {
+                Severity::Critical
+            } else {
+                Severity::Warning
+            },
+            "Raise -XX:MaxMetaspaceSize, or -XX:CompressedClassSpaceSize if the class space is \
+             what is full. If metaspace keeps growing, look for a class loader leak.",
+        )
+    } else if most >= MANY && !log.mixed {
+        (
+            Severity::Warning,
+            "Look for code that keeps loading classes, such as generated proxies or scripts, or \
+             for a class loader leak. If it is only a big start, raise -XX:MetaspaceSize.",
+        )
+    } else {
+        (
+            Severity::Info,
+            "A few during startup are normal. To avoid them, raise -XX:MetaspaceSize, and \
+             -XX:MaxMetaspaceSize if it is set. If they go on, look for a class loader leak.",
+        )
+    };
+    Finding {
+        severity,
+        title: format!("{} to free metaspace", count(events.len(), "full GC")),
+        evidence,
+        advice: advice.to_string(),
+    }
+}
+
+/// Full GCs of Parallel and Serial for lack of room in the old generation. They are ordinary, so
+/// what counts is how much time they take from the application.
+fn old_collections(events: &[&Event], mut evidence: String, log: &Log, s: &Summary) -> Finding {
+    const MAX_ORDINARY_PCT: f64 = 100.0 - MIN_THROUGHPUT_PCT;
+    const MAX_TOLERABLE_PCT: f64 = 25.0;
+    const MAX_ORDINARY_MS: f64 = 1000.0;
+
+    let number = count(events.len(), "full GC");
+    // Without a throughput, the run time says nothing.
+    let run_time_s = s.wall_s.filter(|_| s.throughput_pct.is_some());
+    let share = run_time_s.map(|run_time_s| total_ms(events) / 10.0 / run_time_s);
+    if let Some(share) = share {
+        evidence.push_str(&if share < 0.1 {
+            " That is less than 0.1% of run time.".to_string()
+        } else {
+            format!(" That is {share:.1}% of run time.")
+        });
+    }
+    let pile_up = if log.mixed {
+        None
+    } else {
+        worst_pile_up(events)
+    };
+    if let Some(share) = pile_up {
+        evidence.push_str(&format!(
+            " At worst, {PILE_UP} in a row took {share:.1}% of the time they came in."
+        ));
+    }
+    let is_over = |limit: f64| share.is_some_and(|share| share > limit + 1e-9);
+    let collections = log.events.iter().filter(|e| is_collection(e)).count();
+    let is_often =
+        is_over(MAX_ORDINARY_PCT) || (share.is_none() && events.len() * 2 >= collections);
+    let (severity, title, advice) = if pile_up.is_some() || is_over(MAX_TOLERABLE_PCT) {
+        (
+            Severity::Critical,
+            format!("{number} left the application little time to run"),
+            "The heap is too small for what the application keeps in memory. Raise -Xmx, or look \
+             for a leak in a heap dump.",
+        )
+    } else if is_often {
+        (
+            Severity::Warning,
+            format!("{number} cost the application much time"),
+            "Raise -Xmx so that they come less often, or reduce how much the application keeps \
+             in memory.",
+        )
+    } else if longest_ms(events) >= MAX_ORDINARY_MS {
+        (
+            Severity::Warning,
+            format!("{number}, the longest {}", millis(longest_ms(events))),
+            "Their length depends on how much the application keeps in memory. Raise -Xmx so that \
+             they come less often. To avoid such pauses, use a collector that works while the \
+             application runs.",
+        )
+    } else {
+        (
+            Severity::Info,
+            format!("{number} to clean the old generation"),
+            "This collector always cleans it that way. Nothing to do if these pauses are short \
+             enough.",
+        )
+    };
+    Finding {
+        severity,
+        title,
+        evidence,
+        advice: advice.to_string(),
+    }
+}
+
+/// How many full GCs in a row make a pile-up, if they leave the application no time between.
+const PILE_UP: usize = 5;
+
+/// The largest share of time that `PILE_UP` full GCs of one run in a row took, in percent, if the
+/// application hardly ran between them. The share of the whole run time hides this when a leak
+/// fills the heap after days.
+fn worst_pile_up(events: &[&Event]) -> Option<f64> {
+    const MIN_PCT: f64 = 75.0;
+    /// Timestamps are rounded to milliseconds.
+    const ROUNDING_S: f64 = 0.001;
+    let shares = events.windows(PILE_UP).filter_map(|row| {
+        let (first, last) = (row.first()?, row.last()?);
+        let paused_s = total_ms(row) / 1000.0;
+        let elapsed_s = last.time? - first.time? + first.duration_ms / 1000.0 + ROUNDING_S;
+        (first.run == last.run).then_some((100.0 * paused_s / elapsed_s).min(100.0))
+    });
+    shares
+        .filter(|&share| share > MIN_PCT)
+        .max_by(f64::total_cmp)
 }
 
 /// `Cause: A.` or `Causes: A (30), B (4).`, most frequent first.

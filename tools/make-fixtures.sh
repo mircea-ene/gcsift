@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Regenerates tests/fixtures from real JVM runs. Needs JDK 17 as `java` and JDK 25 at $JAVA25.
+# Regenerates tests/fixtures from real JVM runs: all of them, or those named as arguments.
+# Needs JDK 17 as `java` and JDK 25 at $JAVA25.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -11,26 +12,44 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir -p "$out"
 javac --release 17 -d "$tmp" "$root/tools/Churn.java"
 
-# Keeps the first and last 60 KB, cut at line boundaries.
+# Keeps about the first and last 60 KB, cut only between collections: where no pause is open and,
+# if the log has safepoint lines, right after the one that ends a stop.
 trim() {
     awk -v max=60000 '
-        { line[NR] = $0; size[NR] = length($0) + 1 }
+        { line[NR] = $0; size[NR] = length($0) + 1; between[NR] = !is_open }
+        /\[gc,start *\] GC\([0-9]+\) Pause / { is_open = 1; next }
+        /\] GC\([0-9]+\) Pause .*ms$/ { is_open = 0 }
+        / Safepoint "/ { has_safepoints = 1; after_stop[NR + 1] = 1 }
+        function can_cut(i) { return between[i] && (!has_safepoints || after_stop[i]) }
         END {
-            for (head = 1; head <= NR && used + size[head] <= max; head++) used += size[head]
+            for (i = 1; i <= NR && used + size[i] <= max; i++) {
+                used += size[i]
+                if (can_cut(i + 1)) head = i
+            }
             used = 0
-            for (tail = NR; tail >= head && used + size[tail] <= max; tail--) used += size[tail]
-            for (i = 1; i < head; i++) print line[i]
-            for (i = tail + 1; i <= NR; i++) print line[i]
+            tail = NR + 1
+            for (i = NR; i > head && used + size[i] <= max; i--) {
+                used += size[i]
+                if (can_cut(i)) tail = i
+            }
+            for (i = 1; i <= head; i++) print line[i]
+            for (i = tail; i <= NR; i++) print line[i]
         }' "$1"
 }
 
-# fixture NAME JAVA XLOG LIVE HUMONGOUS_EVERY REQUIRED_TEXT
+wanted=("$@")
+
+# fixture NAME JAVA COLLECTOR XLOG LIVE HUMONGOUS_EVERY REQUIRED_TEXT
 # Where a rare event lands varies between runs, so retry until the trimmed log has it.
 fixture() {
-    local name=$1 java=$2 xlog=$3 live=$4 humongous=$5 required=$6 attempt
+    local name=$1 java=$2 collector=$3 xlog=$4 live=$5 humongous=$6 required=$7 attempt
+    if [ ${#wanted[@]} -gt 0 ] && [[ " ${wanted[*]} " != *" $name "* ]]; then
+        return
+    fi
     for attempt in {1..20}; do
         rm -f "$tmp/$name"
-        "$java" -Xmx128m -XX:+UseG1GC "-Xlog:$xlog:file=$tmp/$name:${decorators:-}:filecount=0" \
+        "$java" -Xmx128m "-XX:+Use${collector}GC" \
+            "-Xlog:$xlog:file=$tmp/$name:${decorators:-}:filecount=0" \
             -cp "$tmp" Churn 5000 "$live" "$humongous"
         trim "$tmp/$name" >"$tmp/$name.trimmed"
         if grep -qF -- "$required" "$tmp/$name.trimmed"; then
@@ -44,8 +63,13 @@ fixture() {
 }
 
 all=time,uptime,level,tags
-decorators=$all fixture g1.log java 'gc*,safepoint' 12000 0 'Pause Full (System.gc())'
-fixture g1_basic.log java gc 12000 0 'Pause Full (System.gc())'
-decorators=$all fixture g1_stress.log java 'gc*,safepoint' 21000 3000 'To-space exhausted'
-decorators=$all fixture g1_jdk25.log "$java25" 'gc*,safepoint' 12000 0 'Pause Full (System.gc())'
-decorators=$all fixture g1_stress_jdk25.log "$java25" 'gc*,safepoint' 21000 3000 '(Evacuation Failure: '
+decorators=$all fixture g1.log java G1 'gc*,safepoint' 12000 0 'Pause Full (System.gc())'
+fixture g1_basic.log java G1 gc 12000 0 'Pause Full (System.gc())'
+decorators=$all fixture g1_stress.log java G1 'gc*,safepoint' 21000 3000 'To-space exhausted'
+decorators=$all fixture g1_jdk25.log "$java25" G1 'gc*,safepoint' 12000 0 'Pause Full (System.gc())'
+decorators=$all fixture g1_stress_jdk25.log "$java25" G1 'gc*,safepoint' 21000 3000 '(Evacuation Failure: '
+system='Pause Full (System.gc())'
+decorators=$all fixture parallel.log java Parallel 'gc*,safepoint' 12000 0 "$system"
+decorators=$all fixture serial.log java Serial 'gc*,safepoint' 12000 0 "$system"
+decorators=$all fixture parallel_jdk25.log "$java25" Parallel 'gc*,safepoint' 12000 0 "$system"
+decorators=$all fixture serial_jdk25.log "$java25" Serial 'gc*,safepoint' 12000 0 "$system"

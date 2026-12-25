@@ -81,54 +81,6 @@ fn a_full_gc_without_a_logged_cause_is_critical() {
     has(&f.evidence, &["no cause"]);
 }
 
-/// Findings as another collector would get them. Its parser comes later, so G1's is used.
-fn findings_with(collector: Collector, text: &str) -> Vec<Finding> {
-    let mut log = parse(text.as_bytes()).expect("log should parse");
-    log.collector = collector;
-    find(&log, &summarize(&log))
-}
-
-const GENERATIONAL: [Collector; 2] = [Collector::Parallel, Collector::Serial];
-
-/// A run with one metaspace full GC.
-fn metaspace_run(cause: &str) -> String {
-    format!(
-        "[0.000s][info][gc] Using G1\n\
-         [5.000s][info][gc] GC(0) Pause Full ({cause}) 45M->20M(256M) 10.000ms\n"
-    )
-}
-
-#[test]
-fn one_metaspace_full_gc_per_run_is_normal_for_parallel_and_serial() {
-    for collector in GENERATIONAL {
-        for runs in [1, 2] {
-            let text = metaspace_run("Metadata GC Threshold").repeat(runs);
-            let f = only(findings_with(collector, &text));
-            assert_eq!(f.severity, Severity::Info);
-            has(&f.title, &["metaspace"]);
-            has(&f.advice, &["-XX:MetaspaceSize", "-XX:MaxMetaspaceSize"]);
-            assert!(!f.advice.contains("-Xmx"), "{}", f.advice);
-        }
-    }
-}
-
-#[test]
-fn repeated_metaspace_full_gcs_are_critical_for_parallel_and_serial() {
-    let second =
-        "[9.000s][info][gc] GC(1) Pause Full (Metadata GC Threshold) 45M->20M(256M) 10.000ms\n";
-    for collector in GENERATIONAL {
-        for text in [
-            metaspace_run("Metadata GC Threshold") + second,
-            metaspace_run("Metadata GC Clear Soft References"),
-        ] {
-            let f = only(findings_with(collector, &text));
-            assert_eq!(f.severity, Severity::Critical);
-            has(&f.advice, &["class loader leak", "-XX:MaxMetaspaceSize"]);
-            assert!(!f.advice.contains("-Xmx"), "{}", f.advice);
-        }
-    }
-}
-
 #[test]
 fn a_metaspace_full_gc_of_g1_means_that_the_limit_was_reached() {
     let full = "Pause Full (Metadata GC Threshold) 45M->20M(256M) 10.000ms";
@@ -512,4 +464,172 @@ fn advice_fits_the_collector() {
             "{collector}"
         );
     }
+}
+
+/// The findings of a Parallel log and of a Serial log with these lines, which must be the same.
+fn generational_findings(max_heap: &str, pauses: &[(f64, &str)]) -> Vec<Finding> {
+    let [parallel, serial] = ["Parallel", "Serial"].map(|name| {
+        let mut text = format!("[0.000s][info][gc] Using {name}\n");
+        text += &format!("[0.000s][info][gc,init] Heap Max Capacity: {max_heap}\n");
+        for (id, (at, pause)) in pauses.iter().enumerate() {
+            text += &format!("[{at:.3}s][info][gc] GC({id}) Pause {pause}\n");
+        }
+        findings_of(&text)
+    });
+    assert_eq!(parallel, serial);
+    for f in &parallel {
+        for text in [&f.title, &f.evidence, &f.advice] {
+            assert!(!text.contains("G1"), "{text}");
+        }
+    }
+    parallel
+}
+
+const OLD_FULL: &str = "Full (Ergonomics) 900M->300M(1000M)";
+
+#[test]
+fn rare_full_gcs_are_ordinary_for_parallel_and_serial() {
+    // 1 s in 100 s, each under 1 s.
+    let pauses = [1.0, 2.0, 100.0].map(|at| (at, format!("{OLD_FULL} 333.000ms")));
+    let f = only(generational_findings(
+        "1000M",
+        &pauses.each_ref().map(|(at, text)| (*at, text.as_str())),
+    ));
+    assert_eq!(f.severity, Severity::Info);
+    has(&f.title, &["3 full GCs"]);
+    has(
+        &f.evidence,
+        &["999.000 ms", "1.0% of run time", "Ergonomics"],
+    );
+    has(&f.advice, &["Nothing to do"]);
+}
+
+#[test]
+fn a_long_full_gc_of_parallel_or_serial_is_a_warning() {
+    let text = format!("{OLD_FULL} 1000.000ms");
+    let f = only(generational_findings("1000M", &[(100.0, &text)]));
+    assert_eq!(f.severity, Severity::Warning);
+    has(&f.title, &["1 full GC"]);
+    has(&f.advice, &["-Xmx"]);
+}
+
+#[test]
+fn frequent_full_gcs_of_parallel_or_serial_are_judged_by_their_share_of_time() {
+    for (ms, severity, share) in [
+        (50, Severity::Info, "5.0%"),
+        (51, Severity::Warning, "5.1%"),
+        (250, Severity::Warning, "25.0%"),
+        (251, Severity::Critical, "25.1%"),
+    ] {
+        let text = format!("{OLD_FULL} {ms}.000ms");
+        let pauses: Vec<_> = (1..=10).map(|at| (f64::from(at), text.as_str())).collect();
+        let found = generational_findings("1000M", &pauses);
+        let f = found.iter().find(|f| f.title.contains("full GC")).unwrap();
+        assert_eq!(f.severity, severity, "{ms}");
+        has(&f.evidence, &[share]);
+    }
+}
+
+#[test]
+fn full_gcs_that_pile_up_at_the_end_are_critical() {
+    // Fine for a day, then nothing but full GCs for a second.
+    let text = format!("{OLD_FULL} 160.000ms");
+    let pauses: Vec<_> = (0..5)
+        .map(|n| (86_400.0 + 0.2 * f64::from(n), text.as_str()))
+        .collect();
+    let f = only(generational_findings("1000M", &pauses));
+    assert_eq!(f.severity, Severity::Critical);
+    has(
+        &f.evidence,
+        &["5 in a row", "83.2%", "less than 0.1% of run time"],
+    );
+    // With as much time between them as they take, the application goes on.
+    let pauses: Vec<_> = (0..5)
+        .map(|n| (86_400.0 + 0.32 * f64::from(n), text.as_str()))
+        .collect();
+    assert_eq!(
+        only(generational_findings("1000M", &pauses)).severity,
+        Severity::Info
+    );
+}
+
+#[test]
+fn without_times_full_gcs_are_judged_by_their_number() {
+    let young = "Pause Young (Allocation Failure) 60M->6M(64M) 1.000ms\n";
+    let full = "Pause Full (Allocation Failure) 60M->6M(64M) 1.000ms\n";
+    for (pauses, severity) in [
+        ([young, young, full], Severity::Info),
+        ([young, full, full], Severity::Warning),
+    ] {
+        let lines = (0..)
+            .zip(pauses)
+            .map(|(id, pause)| format!("[gc] GC({id}) {pause}"));
+        let text = format!("[gc] Using Serial\n{}", lines.collect::<String>());
+        assert_eq!(only(findings_of(&text)).severity, severity);
+    }
+}
+
+const METASPACE: &str = "Full (Metadata GC Threshold) 9M->9M(1000M) 5.000ms";
+
+#[test]
+fn metaspace_growth_at_startup_is_normal_for_parallel_and_serial() {
+    // A real start with 6000 classes has four in the first second.
+    let mut pauses: Vec<_> = [0.2, 0.3, 0.4, 0.7].map(|at| (at, METASPACE)).to_vec();
+    pauses.push((60.0, "Young (Allocation Failure) 60M->6M(1000M) 1.000ms"));
+    let f = only(generational_findings("1000M", &pauses));
+    assert_eq!(f.severity, Severity::Info);
+    has(&f.title, &["4 full GCs", "metaspace"]);
+    has(&f.advice, &["-XX:MetaspaceSize", "startup"]);
+    assert!(!f.advice.contains("-Xmx"), "{}", f.advice);
+}
+
+#[test]
+fn metaspace_full_gcs_are_counted_for_each_run() {
+    let run = |ids: u32| -> String {
+        let line = |id| format!("[{id}.500s][info][gc] GC({id}) Pause {METASPACE}\n");
+        let lines: String = (0..ids).map(line).collect();
+        format!("[0.000s][info][gc] Using Parallel\n{lines}")
+    };
+    // Eight runs with a normal start each.
+    let f = only(findings_of(&run(4).repeat(8)));
+    assert_eq!(f.severity, Severity::Info);
+    let f = only(findings_of(&(run(4) + &run(8))));
+    assert_eq!(f.severity, Severity::Warning);
+}
+
+#[test]
+fn metaspace_full_gcs_that_go_on_are_a_warning_for_parallel_and_serial() {
+    let pauses = |n: u32| {
+        (1..=n)
+            .map(|at| (f64::from(at) * 60.0, METASPACE))
+            .collect::<Vec<_>>()
+    };
+    let f = only(generational_findings("1000M", &pauses(7)));
+    assert_eq!(f.severity, Severity::Info);
+    let f = only(generational_findings("1000M", &pauses(8)));
+    assert_eq!(f.severity, Severity::Warning);
+    has(&f.advice, &["class loader"]);
+    assert!(!f.evidence.contains("limit was reached"), "{}", f.evidence);
+}
+
+#[test]
+fn a_reached_metaspace_limit_is_critical_for_parallel_and_serial() {
+    let last_resort = "Full (Metadata GC Clear Soft References) 9M->9M(1000M) 5.000ms";
+    let f = only(generational_findings(
+        "1000M",
+        &[(59.0, METASPACE), (60.0, last_resort)],
+    ));
+    assert_eq!(f.severity, Severity::Critical);
+    has(
+        &f.evidence,
+        &["limit was reached", "OutOfMemoryError: Metaspace"],
+    );
+    has(
+        &f.advice,
+        &[
+            "-XX:MaxMetaspaceSize",
+            "-XX:CompressedClassSpaceSize",
+            "class loader leak",
+        ],
+    );
 }
