@@ -552,7 +552,66 @@ fn run_labels(page: &str) -> Vec<RunLabel> {
         .collect()
 }
 
-const UNLABELLED: &str = ", except those too narrow for it";
+/// What a chart of this width shows of HTML with `from-` and `below-` classes.
+fn shown_at(html: &str, width: f64) -> String {
+    let is_hidden = |tag: &str| {
+        let class = tag.split('"').nth(1).unwrap_or_default();
+        class.split(' ').any(|c| {
+            let bound = |prefix| c.strip_prefix(prefix).map(|n| n.parse::<f64>().unwrap());
+            bound("from-").is_some_and(|n| width < n) || bound("below-").is_some_and(|n| width >= n)
+        })
+    };
+    let (mut text, mut open) = (String::new(), Vec::new());
+    for part in html.split('<') {
+        let (tag, after) = part.split_once('>').unwrap_or(("", part));
+        if tag.starts_with("span") {
+            open.push(is_hidden(tag));
+        } else if tag == "/span" {
+            open.pop().unwrap();
+        }
+        if !open.contains(&true) {
+            text.push_str(after);
+        }
+    }
+    text
+}
+
+#[test]
+fn the_caption_says_which_run_numbers_the_chart_shows() {
+    let mixed: Vec<f64> = (0..50).map(|i| f64::from(i % 7 + 1) * 100.0).collect();
+    for lengths in [
+        vec![100.0; 2],
+        vec![3600.0, 3.0, 7200.0],
+        vec![100.0; 8],
+        vec![100.0; 20],
+        vec![100.0; 50],
+        vec![100.0; 60],
+        mixed,
+    ] {
+        let page = page_of(&runs_of(&lengths));
+        let labels = run_labels(&page);
+        for width in (200..1100).step_by(4).map(f64::from) {
+            let is_shown =
+                |l: &&RunLabel| width >= l.from && l.below.is_none_or(|below| width < below);
+            let count = labels.iter().filter(is_shown).count();
+            let says = match count {
+                0 => " JVM runs are too narrow for their numbers.",
+                n if n < lengths.len() => {
+                    " JVM runs are numbered at the top, except those too narrow for it."
+                }
+                _ => " JVM runs are numbered at the top.",
+            };
+            for id in ["pauses", "heap"] {
+                let caption = shown_at(&caption(&page, id), width);
+                assert!(caption.ends_with(says), "{count} at {width} px: {caption}");
+                assert_eq!(caption.matches("JVM runs are").count(), 1, "{caption}");
+            }
+        }
+    }
+    // A phone with 320 pixels leaves 288 for the chart.
+    let page = page_of(&runs_of(&[100.0; 2]));
+    assert!(run_labels(&page).iter().all(|l| l.from <= 288.0));
+}
 
 #[test]
 fn a_run_number_stands_only_over_its_own_run() {
@@ -582,12 +641,9 @@ fn a_run_number_stands_only_over_its_own_run() {
             let before: f64 = lengths[..run - 1].iter().sum();
             assert!((x - before * 100.0 / total).abs() < 0.01, "run {run}: {x}");
             // The plot is less wide than the chart, and a letter takes about 6.5 pixels.
-            let room = lengths[run - 1] / total * (from - 92.0);
+            let beside = if from < 580.0 { 76.0 } else { 92.0 };
+            let room = lengths[run - 1] / total * (from - beside);
             assert!(room >= 6.5 * text.len() as f64 + 6.0, "{text}: {room} px");
-        }
-        for id in ["pauses", "heap"] {
-            let says_so = chart(&page, id).contains(UNLABELLED);
-            assert_eq!(says_so, labelled.len() < lengths.len(), "{lengths:?}");
         }
     }
 }
@@ -602,20 +658,6 @@ fn run_numbers_follow_the_width_of_the_chart() {
         assert_eq!(pair[1].text, format!("Run {}", pair[0].text));
         assert_eq!(pair[0].below, Some(pair[1].from));
     }
-    let caption = caption(&page, "pauses");
-    assert!(
-        caption.ends_with(" JVM runs are numbered at the top."),
-        "{caption}"
-    );
-    // Where a wide screen shows all numbers and a narrow one does not, only that one says so.
-    let page = page_of(&runs_of(&[100.0; 20]));
-    // The first label of each run is the one for the narrowest chart.
-    let mut labels = run_labels(&page);
-    labels.dedup_by_key(|l| l.run);
-    assert_eq!(labels.len(), 20);
-    let widest = labels.iter().map(|l| l.from).fold(0.0, f64::max);
-    let note = format!("<span class=\"below-{widest}\">{UNLABELLED}");
-    assert!(chart(&page, "pauses").contains(&note), "{page}");
 }
 
 /// The text below a chart.
@@ -642,11 +684,25 @@ fn captions_of_a_plain_log_are_short() {
 fn captions_say_what_time_and_which_runs_are_not_shown() {
     let mut log = log_of((0..20).map(|i| event(i, 1.0)).collect());
     log.wall_s = Some(86_400.0);
-    let shown = "It covers 20.000 s of 1 d 0 h 0 min run time, because the rest has no GC events.";
+    let shown =
+        "It leaves out time without GC events: they span 19.001 s of 1 d 0 h 0 min run time.";
     for id in ["pauses", "heap"] {
         let caption = caption(&page_of(&log), id);
         assert!(caption.contains(shown), "{caption}");
     }
+
+    // The axis begins with the JVM, but this log begins later.
+    let rotated = page(
+        "[500.000s][info][gc] GC(7) Pause Young (Normal) (G1 Evacuation Pause) 60M->6M(64M) 0.000ms
+[1500.000s][info][gc] GC(8) Pause Young (Normal) (G1 Evacuation Pause) 60M->6M(64M) 0.000ms
+[2500.000s][info][safepoint] The end
+",
+    );
+    let caption_of_rotated = caption(&rotated, "pauses");
+    assert!(
+        caption_of_rotated.contains("they span 16 min 40 s of 33 min 20 s run time."),
+        "{caption_of_rotated}"
+    );
 
     let mut log = runs_of(&[100.0; 9]);
     let caption_without = |log: &mut Log, runs: &[u32]| {

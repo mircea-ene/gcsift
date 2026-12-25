@@ -29,7 +29,14 @@ const LINE_WIDTH: f64 = 10_000.0;
 
 /// Widths in pixels of a chart from which labels show, each with a width its plot has at least.
 /// The style sheet has `from-` and `below-` classes for the same widths.
-const WIDTHS: [(u32, f64); 4] = [(340, 248.0), (580, 488.0), (720, 628.0), (960, 868.0)];
+/// The first one is that of a phone with 320 pixels.
+const WIDTHS: [(u32, f64); 5] = [
+    (288, 212.0),
+    (340, 264.0),
+    (580, 488.0),
+    (720, 628.0),
+    (960, 868.0),
+];
 
 /// The horizontal axis, which the charts share.
 pub(super) struct Timeline {
@@ -40,6 +47,8 @@ pub(super) struct Timeline {
     /// All runs together, in seconds.
     wall_s: Option<f64>,
     is_uptime: bool,
+    /// From the first to the last event of each run, summed, in seconds. The axis can begin earlier.
+    events_s: f64,
     total: f64,
     scale: Scale,
 }
@@ -78,6 +87,7 @@ impl Timeline {
             let end = e.time.unwrap_or_default();
             (end - e.duration_ms / 1000.0, end)
         });
+        let events_s = runs.values().map(|run| run.end - run.start).sum();
         for run in runs.values_mut() {
             // Shows the time before the first event too, unless the log begins much later.
             if is_uptime && (run.start < 0.0 || run.start <= (run.end - run.start).max(60.0)) {
@@ -99,7 +109,10 @@ impl Timeline {
             (_, true) => Scale::Uptime,
             (_, false) => Scale::Utc,
         };
-        let timeline = Self::of(log, runs, scale);
+        let timeline = Self {
+            events_s,
+            ..Self::of(log, runs, scale)
+        };
         if timeline.total > 0.0 {
             timeline
         } else {
@@ -123,6 +136,7 @@ impl Timeline {
             all_runs: log.runs,
             wall_s: log.wall_s,
             is_uptime: log.clock == Some(Clock::Uptime),
+            events_s: total,
             total,
             scale,
         }
@@ -206,7 +220,6 @@ impl Timeline {
             ),
             Scale::Number(why) => format!("Horizontal axis: event number, because {why}."),
         };
-        const TOO_NARROW: &str = ", except those too narrow for it";
         /// Less than this share of the run time is not worth a sentence.
         const LEAST_LEFT_OUT: f64 = 0.01;
         if let Some(wall_s) = self.wall_s
@@ -215,8 +228,8 @@ impl Timeline {
         {
             let _ = write!(
                 text,
-                " It covers {} of {} run time, because the rest has no GC events.",
-                span(self.total),
+                " It leaves out time without GC events: they span {} of {} run time.",
+                span(self.events_s),
                 span(wall_s)
             );
         }
@@ -225,19 +238,36 @@ impl Timeline {
             let runs = grouped(self.runs.len() as u64);
             let _ = write!(text, " The {runs} JVM runs are too many to mark.");
         } else if self.has_dividers() {
-            let widths = self.runs.iter();
-            let widths =
-                widths.map(|(&run, stretch)| width_for(&run.to_string(), self.section(stretch)));
-            // `None` if a number never fits.
-            let all_fit = widths.collect::<Option<Vec<u32>>>();
-            let except = match all_fit.and_then(|widths| widths.into_iter().max()) {
-                Some(width) if width == WIDTHS[0].0 => String::new(),
-                Some(width) => format!("<span class=\"below-{width}\">{TOO_NARROW}</span>"),
-                None => TOO_NARROW.to_string(),
-            };
-            let _ = write!(text, " JVM runs are numbered at the top{except}.");
+            text.push_str(&self.which_are_numbered());
         }
         text
+    }
+
+    /// Which runs have a number, as HTML that changes with the width of the chart as the numbers do.
+    fn which_are_numbered(&self) -> String {
+        const NONE: &str = " JVM runs are too narrow for their numbers.";
+        let runs = self.runs.iter();
+        let widths: Vec<Option<u32>> = runs
+            .map(|(run, stretch)| width_for(&run.to_string(), self.section(stretch)))
+            .collect();
+        let Some(some_from) = widths.iter().flatten().min() else {
+            return NONE.to_string();
+        };
+        // `None` if a number never fits.
+        let all_from = widths.iter().copied().collect::<Option<Vec<u32>>>();
+        let all_from = all_from.and_then(|widths| widths.into_iter().max());
+        let class = match all_from {
+            Some(width) if width == *some_from => None,
+            Some(width) => Some(format!(" class=\"below-{width}\"")),
+            None => Some(String::new()),
+        };
+        let except = class.map_or(String::new(), |class| {
+            format!("<span{class}>, except those too narrow for it</span>")
+        });
+        format!(
+            "<span class=\"below-{some_from}\">{NONE}</span><span class=\"from-{some_from}\"> JVM \
+             runs are numbered at the top{except}.</span>"
+        )
     }
 
     /// Names them in a sentence, if there are any.
