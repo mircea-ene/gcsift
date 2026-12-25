@@ -1,0 +1,100 @@
+//! Collector-neutral events that statistics and reports work on.
+
+use std::fmt;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Collector {
+    G1,
+    Parallel,
+    Serial,
+    Zgc,
+    Shenandoah,
+}
+
+impl fmt::Display for Collector {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Collector::G1 => "G1",
+            Collector::Parallel => "Parallel",
+            Collector::Serial => "Serial",
+            Collector::Zgc => "ZGC",
+            Collector::Shenandoah => "Shenandoah",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Young,
+    Mixed,
+    Full,
+    Remark,
+    Cleanup,
+    OtherPause,
+    Concurrent,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Heap {
+    pub before_kb: u64,
+    pub after_kb: u64,
+    pub total_kb: Option<u64>,
+}
+
+/// One completed pause or concurrent cycle.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Event {
+    /// Which JVM lifetime this belongs to, counted from 1. GC ids repeat between runs.
+    pub run: u32,
+    pub gc_id: Option<u64>,
+    /// When it was logged, which is at its end: uptime in seconds, or Unix time without uptime.
+    pub time: Option<f64>,
+    pub kind: Kind,
+    /// The event without its cause, such as `Pause Young (Normal)`.
+    pub name: String,
+    pub cause: Option<String>,
+    pub duration_ms: f64,
+    pub heap: Option<Heap>,
+    pub evacuation_failure: bool,
+}
+
+impl Event {
+    pub fn is_pause(&self) -> bool {
+        self.kind != Kind::Concurrent
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Safepoint {
+    pub time: Option<f64>,
+    pub reaching_ms: f64,
+    pub total_ms: f64,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Log {
+    pub collector: Collector,
+    pub jdk: Option<String>,
+    pub runs: u32,
+    /// Last minus first timestamp of each run, summed. `None` without timestamps.
+    pub wall_s: Option<f64>,
+    pub events: Vec<Event>,
+    pub stalls: u64,
+    pub safepoints: Vec<Safepoint>,
+    /// Lines that look like a completed pause or concurrent phase but match no rule.
+    pub unrecognized: u64,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error("the log is empty")]
+    Empty,
+    #[error("this is a JDK 8 log; JDK 9+ unified logging (-Xlog:gc*) is required")]
+    LegacyFormat,
+    #[error("no JVM GC logging found")]
+    NotGcLog,
+    #[error("unsupported collector: {0}")]
+    UnsupportedCollector(String),
+}

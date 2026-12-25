@@ -4,6 +4,7 @@
 const EPOCH_MIN_SECS: f64 = 1e8;
 
 /// One log line. Text fields borrow from the input.
+#[derive(Debug)]
 pub struct Line<'a> {
     /// Seconds since JVM start.
     pub uptime: Option<f64>,
@@ -101,15 +102,18 @@ fn parse_clock(value: &str) -> Option<(f64, u8)> {
     } else {
         (value.strip_suffix('s')?, 1.0, 2)
     };
-    // Some locales print a decimal comma.
-    let number = match number.split_once(['.', ',']) {
+    Some((parse_decimal(number)? / per_second, rank))
+}
+
+/// Unsigned digits with an optional fraction; some locales print a decimal comma.
+pub(crate) fn parse_decimal(number: &str) -> Option<f64> {
+    Some(match number.split_once(['.', ',']) {
         Some((int, frac)) => {
             let scale = 10f64.powi(frac.len() as i32);
             parse_digits(int)? as f64 + parse_digits(frac)? as f64 / scale
         }
         None => parse_digits(number)? as f64,
-    };
-    Some((number / per_second, rank))
+    })
 }
 
 /// `YYYY-MM-DDTHH:MM:SS.mmm` followed by `Z`, `+HHMM` or `+HH:MM`, as Unix seconds.
@@ -331,6 +335,14 @@ mod tests {
         );
         let l = parse_line("[0.1s][gc] [eden] 1M");
         assert_eq!((l.tags, l.msg), (Some("gc"), "[eden] 1M"));
+    }
+
+    #[test]
+    fn non_ascii_message() {
+        let l = parse_line("[0.1s][info][gc] GC(2) Größe→\u{fffd} 日本 ");
+        assert_eq!((l.gc_id, l.msg), (Some(2), "Größe→\u{fffd} 日本"));
+        let l = parse_line("[é][gc] ü");
+        assert_eq!((l.tags, l.msg), (None, "[é][gc] ü"));
     }
 
     #[test]
