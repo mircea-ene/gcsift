@@ -15,6 +15,7 @@ pub(crate) const NEEDS_UPTIME: &str =
     "add the uptime decorator: -Xlog:gc*:file=gc.log:time,uptime,level,tags";
 const NEEDS_SAFEPOINT: &str = "add safepoint: -Xlog:gc*,safepoint:file=gc.log";
 const NEEDS_START: &str = "-Xlog:gc* logs it at startup from JDK 17 on";
+pub(crate) const MIXED: &str = "lines of several JVMs are mixed in this log";
 const NEEDS_PAUSES: &str = "no pauses in this log, -Xlog:gc* logs all of them";
 
 /// The report for a terminal.
@@ -122,6 +123,7 @@ fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         value.unwrap_or_else(|| format!("not available ({why})"))
     };
     let no_rate = match s.wall_s {
+        _ if s.mixed => MIXED,
         None => NEEDS_UPTIME,
         Some(0.0) => "all lines have the same time",
         Some(_) if s.pauses.is_none() => NEEDS_PAUSES,
@@ -142,8 +144,18 @@ fn summary(s: &Summary) -> Vec<(&'static str, String)> {
             "Maximum heap",
             or_missing(max_heap(&s.max_heap_kb), NEEDS_START),
         ),
-        ("JVM runs", s.runs.to_string()),
-        ("Run time", or_missing(s.wall_s.map(span), NEEDS_UPTIME)),
+        (
+            "JVM runs",
+            s.runs
+                .map_or_else(|| "several".to_string(), |runs| runs.to_string()),
+        ),
+        (
+            "Run time",
+            or_missing(
+                s.wall_s.map(span),
+                if s.mixed { MIXED } else { NEEDS_UPTIME },
+            ),
+        ),
         (
             "Throughput",
             or_missing(
@@ -261,7 +273,13 @@ fn longest(s: &Summary) -> String {
         ]);
     }
     // Columns that say nothing here.
-    let shown = [s.runs > 1, s.clock.is_some(), true, true, true];
+    let shown = [
+        s.runs.is_some_and(|runs| runs > 1),
+        s.clock.is_some(),
+        true,
+        true,
+        true,
+    ];
     let rows: Vec<Vec<String>> = rows
         .into_iter()
         .map(|row| {

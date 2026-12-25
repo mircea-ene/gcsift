@@ -1,13 +1,22 @@
 //! Reads logs line by line: finds the collector, splits JVM runs, collects events.
 
+use std::collections::VecDeque;
 use std::io::{self, BufRead};
 use std::path::PathBuf;
 
 use crate::collector::{self, CollectorParser};
-use crate::input::{self, RawLine};
+use crate::input::{self, RawLine, Warnings};
 use crate::line::{EPOCH_MIN_SECS, Line, parse_decimal, parse_line, records, strip_escapes};
 use crate::model::{Clock, Collector, Error, Log, Safepoint, Unfinished};
 use crate::runs::{FinishedRun, Run};
+use crate::units::count;
+
+/// What to call a pause whose line does not tell.
+const UNNAMED_PAUSE: &str = "a pause";
+
+/// How many pauses that seemed to never end can still get their end, which is one for each other
+/// JVM that writes to the same stream.
+const MAX_ABANDONED: usize = 16;
 
 /// Parses one uncompressed log.
 pub fn parse<R: BufRead>(mut r: R) -> Result<Log, Error> {
@@ -67,12 +76,22 @@ struct Reader {
     runs_share_file: bool,
     /// The pause that has started and not ended. A JVM has at most one, as it stops everything.
     open_pause: Option<OpenPause>,
+    /// Pauses that another pause or JVM run followed before their end, oldest first.
+    abandoned: VecDeque<OpenPause>,
+    cut_warnings: Warnings,
+    gap_warnings: Warnings,
 }
 
 struct OpenPause {
     run: u32,
     gc_id: u64,
     name: &'static str,
+}
+
+impl OpenPause {
+    fn is(&self, gc_id: u64, name: &str) -> bool {
+        self.gc_id == gc_id && self.name == name
+    }
 }
 
 impl Reader {
@@ -92,6 +111,8 @@ impl Reader {
                 unread_pauses: 0,
                 unfinished: Vec::new(),
                 may_have_gc: false,
+                mixed: false,
+                cut_off: false,
                 warnings: Vec::new(),
                 max_heap_kb: vec![None],
             },
@@ -109,6 +130,9 @@ impl Reader {
             is_file_start: true,
             runs_share_file: false,
             open_pause: None,
+            abandoned: VecDeque::new(),
+            cut_warnings: Warnings::default(),
+            gap_warnings: Warnings::default(),
         }
     }
 
@@ -143,14 +167,18 @@ impl Reader {
             // The last line of a file that is cut, or still being written.
             let is_partial = is_cut || !line.bytes.ends_with(b"\n");
             let text = String::from_utf8_lossy(bytes);
-            for (record, l) in records(&strip_escapes(&text)) {
-                self.line(record, &l, is_partial)?;
+            let text = strip_escapes(&text);
+            let mut records = records(&text).peekable();
+            while let Some((record, l)) = records.next() {
+                // What another record follows was cut short too.
+                let is_cut_short = is_partial || records.peek().is_some();
+                self.line(record, &l, is_cut_short)?;
             }
             if is_cut {
                 self.log.may_have_gc = true;
-                self.log.warnings.push(format!(
-                    "{name} is cut off. Everything before the cut was read."
-                ));
+                self.log.cut_off = true;
+                self.cut_warnings
+                    .push(|| format!("{name} is cut off. Everything before the cut was read."));
                 return Ok(());
             }
             is_first = false;
@@ -179,7 +207,15 @@ impl Reader {
             self.log.unrecognized += 1;
             self.log.unread_pauses += u64::from(event.starts_with("Pause"));
         }
-        if let Some(gc_id) = l.gc_id {
+        // A start line that is cut before it says what starts.
+        if is_partial
+            && l.has_tag("start")
+            && l.gc_id
+                .map_or_else(|| may_become_gc_id(l.msg), |_| "Pause".starts_with(l.msg))
+        {
+            self.log.may_have_gc = true;
+            self.start_pause(l.gc_id.unwrap_or(u64::MAX), UNNAMED_PAUSE, true);
+        } else if let Some(gc_id) = l.gc_id {
             self.track_pause(gc_id, l.msg, is_partial);
         }
         if self.log.jdk.is_none() {
@@ -218,22 +254,52 @@ impl Reader {
         if !is_pause {
             return;
         }
-        // Lines of one pause have its id. Any other pause shows that the open one never ended.
-        if self.open_pause.as_ref().is_some_and(|p| p.gc_id != gc_id) {
-            self.end_open_pause(false);
+        let name = pause_name(msg);
+        if !collector::looks_timed(msg) {
+            self.start_pause(gc_id, name, is_partial);
+        } else if self.open_pause.as_ref().is_some_and(|p| p.is(gc_id, name)) {
+            self.open_pause = None;
+        } else if let Some(at) = self.abandoned.iter().rposition(|p| p.is(gc_id, name)) {
+            // A JVM stops for a pause, so only another JVM's lines can come between its two.
+            self.abandoned.remove(at);
+            self.log.mixed = true;
+        } else {
+            self.abandon_open_pause();
         }
-        self.open_pause = (!collector::looks_timed(msg)).then(|| OpenPause {
-            run: self.log.runs,
-            gc_id,
-            name: pause_name(msg),
-        });
     }
 
-    /// Records the open pause, if there is one, as never finished.
-    fn end_open_pause(&mut self, at_end: bool) {
-        let Some(OpenPause { run, name, .. }) = self.open_pause.take() else {
+    fn start_pause(&mut self, gc_id: u64, name: &'static str, is_partial: bool) {
+        // The end of a pause, cut off, is not a new pause.
+        let is_its_end = is_partial
+            && self
+                .open_pause
+                .as_ref()
+                .is_some_and(|p| p.gc_id == gc_id && (p.name == name || name == UNNAMED_PAUSE));
+        if !is_its_end {
+            self.abandon_open_pause();
+            self.open_pause = Some(OpenPause {
+                run: self.log.runs,
+                gc_id,
+                name,
+            });
+        }
+    }
+
+    /// Gives up waiting for the end of the open pause, if there is one. It may still come.
+    fn abandon_open_pause(&mut self) {
+        let Some(pause) = self.open_pause.take() else {
             return;
         };
+        self.abandoned.push_back(pause);
+        if self.abandoned.len() > MAX_ABANDONED
+            && let Some(oldest) = self.abandoned.pop_front()
+        {
+            self.record_unfinished(&oldest, false);
+        }
+    }
+
+    fn record_unfinished(&mut self, pause: &OpenPause, at_end: bool) {
+        let OpenPause { run, name, .. } = *pause;
         match self.log.unfinished.last_mut() {
             Some(known) if known.run == run => {
                 known.count += 1;
@@ -245,6 +311,36 @@ impl Reader {
                 name,
                 at_end,
             }),
+        }
+    }
+
+    /// Records all pauses that are still waiting for their end, at the end of the input.
+    fn record_waiting_pauses(&mut self) {
+        for pause in std::mem::take(&mut self.abandoned) {
+            self.record_unfinished(&pause, false);
+        }
+        if let Some(pause) = self.open_pause.take() {
+            self.record_unfinished(&pause, true);
+        }
+    }
+
+    /// The runs of a mixed log are pieces of several JVMs, so nothing is kept per run.
+    fn merge_mixed_runs(&mut self) {
+        self.log.runs = 1;
+        for event in &mut self.log.events {
+            event.run = 1;
+        }
+        let mut heaps: Vec<u64> = self.log.max_heap_kb.iter().flatten().copied().collect();
+        heaps.sort_unstable_by(|a, b| b.cmp(a));
+        heaps.dedup();
+        self.log.max_heap_kb = heaps.into_iter().map(Some).collect();
+        if self.log.max_heap_kb.is_empty() {
+            self.log.max_heap_kb.push(None);
+        }
+        let pauses = self.log.unfinished.iter().map(|u| u.count).sum();
+        if let Some(mut last) = self.log.unfinished.pop() {
+            (last.run, last.count) = (1, pauses);
+            self.log.unfinished = vec![last];
         }
     }
 
@@ -298,7 +394,7 @@ impl Reader {
         // Every JVM logs one before its first GC.
         if self.run.tagged.is_some() {
             self.runs_share_file |= !self.is_file_start;
-            self.end_open_pause(false);
+            self.abandon_open_pause();
             let next = self.run.split_at_banner(l);
             self.next_run(next);
         }
@@ -316,18 +412,20 @@ impl Reader {
     fn track_run(&mut self, l: &Line) {
         if self.run.uptime_went_back(l) {
             self.runs_share_file |= !self.is_file_start;
-            self.end_open_pause(false);
+            self.abandon_open_pause();
             self.next_run(Run::new(true));
         } else if self.run.ids_went_back(l) {
             self.run.extend(l);
             self.restart_before_this_line();
         }
         if let Some(gap) = l.gc_id.and_then(|id| self.run.note_id(id)) {
-            self.log.warnings.push(format!(
-                "GC ids jump from {} to {} at the start of {}. A file is missing or from another \
-                 JVM, so run time may be overstated.",
-                gap.from, gap.to, gap.file
-            ));
+            self.gap_warnings.push(|| {
+                format!(
+                    "GC ids jump from {} to {} at the start of {}. A file is missing or from \
+                     another JVM, so run time may be overstated.",
+                    gap.from, gap.to, gap.file
+                )
+            });
         }
         self.run.extend(l);
         self.is_file_start = false;
@@ -406,11 +504,30 @@ impl Reader {
         {
             self.banner(&parse_line(&raw))?;
         }
-        self.end_open_pause(true);
-        self.warn_about_unfinished();
+        self.record_waiting_pauses();
         let last = std::mem::replace(&mut self.run, Run::new(true));
         self.finished.push(last.finish());
-        self.measure_runs();
+        std::mem::take(&mut self.cut_warnings).add_to(&mut self.log.warnings, |n| {
+            format!("Also {} cut off.", count(n, "more file"))
+        });
+        if self.log.mixed {
+            self.merge_mixed_runs();
+            self.log.warnings.push(
+                "Lines of several JVMs are mixed in this log, so run time, throughput, \
+                 allocation rate and the number of JVM runs are unknown. Write a log file for \
+                 each process, as in -Xlog:gc*:file=gc-%p.log:time,uptime,level,tags"
+                    .to_string(),
+            );
+        } else {
+            std::mem::take(&mut self.gap_warnings).add_to(&mut self.log.warnings, |n| {
+                format!(
+                    "Also {} where GC ids jump between files.",
+                    count(n, "more place")
+                )
+            });
+            self.measure_runs();
+        }
+        self.warn_about_unfinished();
         self.settle_clock();
         match self.collector {
             Some(collector) => Ok(Log {
@@ -426,21 +543,28 @@ impl Reader {
     }
 
     fn warn_about_unfinished(&mut self) {
+        let mut warnings = Warnings::default();
         for unfinished in &self.log.unfinished {
-            let what = match unfinished.count {
-                1 => unfinished.name.to_string(),
-                n => format!("{n} pauses, the last {},", unfinished.name),
-            };
-            let place = if self.log.runs > 1 {
-                format!(" in JVM run {}", unfinished.run)
-            } else {
-                String::new()
-            };
-            self.log.warnings.push(format!(
-                "{what} started{place} and has no end in the log, so the numbers lack that time. \
-                 The log is incomplete, or the JVM was stopped during a pause."
-            ));
+            warnings.push(|| {
+                let what = match unfinished.count {
+                    1 => unfinished.name.to_string(),
+                    n => format!("{n} pauses, the last {},", unfinished.name),
+                };
+                let place = if self.log.runs > 1 {
+                    format!(" in JVM run {}", unfinished.run)
+                } else {
+                    String::new()
+                };
+                format!(
+                    "{what} started{place} and has no end in the log, so the numbers lack that \
+                     time. The log is incomplete, or the JVM was stopped during a pause."
+                )
+            });
         }
+        warnings.add_to(&mut self.log.warnings, |n| {
+            let runs = count(n, "more JVM run");
+            format!("Also {runs} with pauses that have no end in the log.")
+        });
     }
 
     /// Adds up the time of all runs. Lines are stamped when an event ends, so a run that begins
@@ -458,6 +582,7 @@ impl Reader {
                     .to_string(),
             );
         }
+        let mut headless = Warnings::default();
         let mut events = self.log.events.iter().peekable();
         for (number, run) in (1..).zip(&self.finished) {
             let first = events.peek().filter(|e| e.run == number);
@@ -468,10 +593,12 @@ impl Reader {
                 && let Some(id) = first.and_then(|e| e.gc_id)
                 && id > 0
             {
-                self.log.warnings.push(format!(
-                    "Run {number} begins at GC({id}) without its startup lines. \
-                     Earlier collections are missing, or the files are out of order."
-                ));
+                headless.push(|| {
+                    format!(
+                        "Run {number} begins at GC({id}) without its startup lines. \
+                         Earlier collections are missing, or the files are out of order."
+                    )
+                });
             }
             let mut start = f64::INFINITY;
             while let Some(event) = events.next_if(|e| e.run == number) {
@@ -484,6 +611,10 @@ impl Reader {
                 *self.log.wall_s.get_or_insert(0.0) += span.last - first;
             }
         }
+        headless.add_to(&mut self.log.warnings, |n| {
+            let runs = count(n, "more JVM run");
+            format!("Also {runs} without startup lines.")
+        });
     }
 
     /// States what event times mean. In a log with both clocks, uptime is kept, and events that
@@ -509,6 +640,14 @@ fn hidden_event(msg: &str) -> Option<&str> {
     collector::looks_timed(event).then_some(event)
 }
 
+/// Whether a line that is cut here may have gone on with a GC id.
+fn may_become_gc_id(text: &str) -> bool {
+    "GC(".starts_with(text)
+        || text
+            .strip_prefix("GC(")
+            .is_some_and(|id| id.bytes().all(|b| b.is_ascii_digit()))
+}
+
 /// What to call a pause by its first words. Fixed texts, because they are printed.
 fn pause_name(msg: &str) -> &'static str {
     const NAMES: [&str; 6] = [
@@ -522,7 +661,7 @@ fn pause_name(msg: &str) -> &'static str {
     NAMES
         .into_iter()
         .find(|name| msg.starts_with(name))
-        .unwrap_or("a pause")
+        .unwrap_or(UNNAMED_PAUSE)
 }
 
 /// `2.1: [GC pause (G1 Evacuation Pause) (young), 0.01 secs]`, optionally with a date first or

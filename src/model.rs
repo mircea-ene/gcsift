@@ -127,6 +127,11 @@ pub struct Log {
     pub unread_pauses: u64,
     /// In run order.
     pub unfinished: Vec<Unfinished>,
+    /// Whether the lines of several JVMs are mixed in one stream, so that the runs cannot be
+    /// told apart or timed. `runs` is then 1.
+    pub mixed: bool,
+    /// Whether compressed input stops too early.
+    pub cut_off: bool,
     /// Whether a line has a GC id or the input is cut off. If not, there was no GC.
     pub may_have_gc: bool,
     /// Doubts about the input, as plain sentences for the user.

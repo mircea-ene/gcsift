@@ -57,6 +57,10 @@ impl CollectorParser for G1Parser {
             self.failed_gc = l.gc_id;
             return;
         }
+        // Statistics at debug level, which end in a time too.
+        if l.msg.starts_with("Concurrent refinement times:") {
+            return;
+        }
         let Some((text, duration_ms)) = split_timed(l.msg) else {
             if looks_timed(l.msg) {
                 count_unread(out, l.msg);

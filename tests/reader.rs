@@ -995,3 +995,55 @@ fn gzip_cut_before_any_gc_may_have_had_gc() {
     let paths = write(&dir, &[("gc.log.gz", &packed[..packed.len() / 2])]);
     assert!(parse_files(&paths).unwrap().may_have_gc);
 }
+
+/// A start and an end line of one pause.
+fn pause_lines(at: u32, id: u32, pause: &str) -> [String; 2] {
+    [
+        format!("[{at}.000s][info][gc,start] GC({id}) {pause}\n"),
+        format!("[{at}.001s][info][gc] GC({id}) {pause} 60M->6M(64M) 1.0ms\n"),
+    ]
+}
+
+#[test]
+fn lines_of_several_jvms_are_told_by_a_late_end() {
+    let [young_start, young_end] = pause_lines(1, 5, "Pause Young (Normal)");
+    let [full_start, full_end] = pause_lines(1, 9, "Pause Full (System.gc())");
+    // Both JVMs at the same GC: two starts, two ends.
+    let [same_start, same_end] = pause_lines(1, 5, "Pause Young (Normal)");
+    for text in [
+        [&young_start, &full_start, &full_end, &young_end],
+        [&young_start, &full_start, &young_end, &full_end],
+        [&young_start, &same_start, &same_end, &young_end],
+    ] {
+        let lines: String = text.into_iter().map(String::as_str).collect();
+        let got = log(&format!("{BANNER}{lines}"));
+        assert!(got.mixed, "{lines}");
+        assert_eq!(unfinished(&got), [], "{lines}");
+        assert_eq!((got.runs, got.wall_s), (1, None), "{lines}");
+        assert_eq!(got.warnings.len(), 1, "{:?}", got.warnings);
+        assert!(got.events.iter().all(|e| e.run == 1));
+    }
+    // One JVM.
+    let got = log(&format!(
+        "{BANNER}{young_start}{young_end}{full_start}{full_end}"
+    ));
+    assert!(!got.mixed);
+    // A pause that no end came for is still one in a mixed log.
+    let text = format!("{BANNER}{young_start}{full_start}{young_end}{same_start}");
+    let got = log(&(text + &pause_lines(3, 11, "Pause Young (Normal)").concat()));
+    assert!(got.mixed);
+    assert_eq!(unfinished(&got), [(1, 2)]);
+}
+
+#[test]
+fn warnings_of_one_kind_are_cut_short() {
+    let killed = format!("{BANNER}{FULL_START}");
+    let got = log(&killed.repeat(1000));
+    assert_eq!(unfinished(&got).len(), 1000);
+    assert!(got.warnings.len() <= 4, "{}", got.warnings.len());
+    assert!(
+        got.warnings.iter().any(|w| w.contains("997 more")),
+        "{:?}",
+        got.warnings
+    );
+}

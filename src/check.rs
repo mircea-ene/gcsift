@@ -2,7 +2,7 @@
 
 use std::borrow::Cow;
 
-use crate::report::NEEDS_UPTIME;
+use crate::report::{MIXED, NEEDS_UPTIME};
 use crate::stats::Summary;
 use crate::units::{millis, percent_down};
 
@@ -81,6 +81,8 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
 pub(crate) fn why_unavailable(s: &Summary) -> &'static str {
     if s.pauses.is_none() {
         NO_PAUSES
+    } else if s.mixed {
+        MIXED
     } else if s.wall_s.is_none() {
         NEEDS_UPTIME
     } else {

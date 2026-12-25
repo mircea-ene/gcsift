@@ -584,10 +584,10 @@ fn check_fails_on_logs_that_lost_their_pauses() {
     let packed = encoder.finish().unwrap();
     let cut = dir.path().join("cut.gz");
     fs::write(&cut, &packed[..packed.len() / 2]).unwrap();
-    for log in [filtered, cut] {
+    for (log, why) in [(filtered, "no pause data"), (cut, "cut off")] {
         let (code, out, _) = check_generous(&log);
         assert_eq!(code, 1, "{out}");
-        assert_eq!(out.matches("no pause data").count(), 4, "{out}");
+        assert_eq!(out.matches(why).count(), 4, "{out}");
     }
 }
 
@@ -691,4 +691,143 @@ fn compare_takes_thresholds_up_to_a_million() {
     let (code, out, _) = compare(&log, &log, &["--fail-above=-0"]);
     assert_eq!(code, 0);
     assert!(out.contains("more than 0%"), "{out}");
+}
+
+/// Two JVMs writing to one stream: a pause of one lies inside a pause of the other.
+fn mixed_text() -> String {
+    let young = "Pause Young (Normal) (G1 Evacuation Pause)";
+    let full = "Pause Full (G1 Compaction Pause)";
+    format!(
+        "{BANNER}\
+         [1.000s][info][gc,start] GC(5) {young}\n\
+         [1.001s][info][gc,start] GC(9) {full}\n\
+         [1.002s][info][gc] GC(9) {full} 60M->6M(64M) 2.000ms\n\
+         [1.003s][info][gc] GC(5) {young} 60M->6M(64M) 3.000ms\n\
+         [8.000s][info][gc,start] GC(6) {young}\n\
+         [8.001s][info][gc] GC(6) {young} 60M->6M(64M) 1.000ms\n"
+    )
+}
+
+#[test]
+fn a_mixed_log_keeps_its_pauses_and_loses_its_times() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = write_log(dir.path(), "mixed.log", &mixed_text());
+    let limits = ["--max-pause", "200", "--p99", "200", "--max-full-gcs", "1"];
+    let (code, out, err) = run("check", &[&log], &limits);
+    assert_eq!(code, 0, "{out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+    assert!(err.contains("several JVMs") && err.contains("%p"), "{err}");
+    let (code, out, _) = run("check", &[&log], &["--min-throughput", "0"]);
+    assert_eq!(code, 1);
+    assert!(
+        out.contains("not available, lines of several JVMs"),
+        "{out}"
+    );
+
+    let (_, text, _) = report(&[&log]);
+    let row = |label: &str| {
+        let start = format!("  {label}");
+        let line = text.lines().find(|l| l.starts_with(&start));
+        line.unwrap_or_else(|| panic!("no `{label}` in:\n{text}"))
+    };
+    assert!(row("JVM runs").ends_with("several"), "{text}");
+    assert!(row("Throughput").contains("several JVMs"), "{text}");
+    assert!(!text.contains("has no end"), "{text}");
+    let (_, json, _) = report(&[log.as_path(), Path::new("--format"), Path::new("json")]);
+    let json: serde_json::Value = serde_json::from_str(&json).unwrap();
+    for absent in ["runs", "wall_s", "throughput_pct", "alloc_mb_per_s"] {
+        assert!(json["summary"][absent].is_null(), "{absent}: {json}");
+    }
+    assert_eq!(json["summary"]["pauses"]["count"], 3);
+
+    let (code, out, _) = compare(&log, &log, &["--fail-above", "0"]);
+    assert_eq!(code, 0, "{out}");
+}
+
+#[test]
+fn a_pause_that_really_never_finished_fails_in_a_mixed_log_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = mixed_text() + "[9.000s][info][gc,start] GC(7) Pause Full (System.gc())\n";
+    let log = write_log(dir.path(), "mixed.log", &text);
+    let (code, out, err) = check_generous(&log);
+    assert_eq!(code, 1);
+    assert!(out.contains("the log ends inside Pause Full"), "{out}");
+    assert_eq!(err.matches("has no end").count(), 1, "{err}");
+    assert!(!err.contains("in JVM run"), "{err}");
+}
+
+#[test]
+fn repeated_warnings_are_cut_short() {
+    let dir = tempfile::tempdir().unwrap();
+    // Ten JVMs, each killed in a full GC and restarted.
+    let killed = format!("{BANNER}{YOUNG_DONE}{FULL_STARTED}");
+    let log = write_log(dir.path(), "gc.log", &killed.repeat(10));
+    let (code, _, err) = check_generous(&log);
+    assert_eq!(code, 1);
+    assert_eq!(err.matches("Pause Full started").count(), 3, "{err}");
+    assert!(err.contains("7 more JVM runs"), "{err}");
+    assert!(err.lines().count() <= 6, "{err}");
+    let (_, text, _) = report(&[&log]);
+    assert_eq!(text.matches("Pause Full started").count(), 3, "{text}");
+    let (_, _, err) = compare(&log, &log, &[]);
+    assert_eq!(err.matches("Pause Full started").count(), 6, "{err}");
+}
+
+#[test]
+fn a_compressed_log_that_is_cut_off_fails() {
+    let dir = tempfile::tempdir().unwrap();
+    let whole = pauses_log(dir.path(), "whole.log", 1, &[1.0; 2000]);
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut encoder, &fs::read(&whole).unwrap()).unwrap();
+    let packed = encoder.finish().unwrap();
+    let cut = dir.path().join("cut.gz");
+    // Only the checksum at the end is missing, or half of the log.
+    for keep in [packed.len() - 4, packed.len() / 2] {
+        fs::write(&cut, &packed[..keep]).unwrap();
+        let (code, out, _) = check_generous(&cut);
+        assert_eq!(code, 1, "{out}");
+        assert_eq!(out.matches("cut off").count(), 4, "{out}");
+        for files in [[&whole, &cut], [&cut, &whole]] {
+            let (code, out, _) = compare(files[0], files[1], &["--fail-above", "1000000"]);
+            assert_eq!(code, 1, "{out}");
+            assert!(out.contains("cut off"), "{out}");
+        }
+    }
+}
+
+#[test]
+fn check_fails_on_pauses_lost_under_the_same_id_or_cut_before_their_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let young = "Pause Young (Concurrent Start) (G1 Humongous Allocation)";
+    let same_id = format!(
+        "{BANNER}{YOUNG_DONE}\
+         [20.000s][info][gc,start] GC(1) {young}\n\
+         [30.000s][info][gc,start] GC(1) Pause Remark\n\
+         [30.001s][info][gc] GC(1) Pause Remark 60M->60M(64M) 1.000ms\n"
+    );
+    let mut cases = vec![(same_id, "Pause Young")];
+    for end in ["", "G", "GC(", "GC(1", "GC(1)", "GC(1) ", "GC(1) P"] {
+        let text = format!("{BANNER}{YOUNG_DONE}[20.000s][info][gc,start    ] {end}");
+        cases.push((text, "a pause"));
+    }
+    for (text, pause) in cases {
+        let log = write_log(dir.path(), "gc.log", &text);
+        let (code, out, _) = check_generous(&log);
+        assert_eq!(code, 1, "{text}: {out}");
+        assert!(out.contains(pause), "{text}: {out}");
+    }
+}
+
+#[test]
+fn check_ignores_refinement_statistics() {
+    let dir = tempfile::tempdir().unwrap();
+    let stats = "[20.000s][debug][gc,ergo,refine] GC(0) Concurrent refinement times: Logged \
+                 Cards Scan time goal: 10.00ms Logged Cards Scan time: 0.21ms HCC time: 0.00ms\n";
+    let log = write_log(
+        dir.path(),
+        "gc.log",
+        &format!("{BANNER}{YOUNG_DONE}{stats}"),
+    );
+    let (code, _, err) = check_generous(&log);
+    assert_eq!((code, err.as_str()), (0, ""));
 }

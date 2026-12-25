@@ -9,6 +9,7 @@ use flate2::bufread::MultiGzDecoder;
 use crate::line::{parse_digits, records, strip_escapes};
 use crate::model::Error;
 use crate::runs::{MAX_JITTER_S, Span};
+use crate::units::count;
 
 const GZIP_MAGIC: [u8; 2] = [0x1f, 0x8b];
 const ZIP_MAGICS: [&[u8]; 2] = [b"PK\x03\x04", b"PK\x05\x06"];
@@ -25,6 +26,34 @@ const MAX_LINE_BYTES: u64 = 64 * 1024;
 /// How many different GC ids from each end of a file show where it belongs. One line may be of an
 /// older concurrent cycle, but only one such cycle is open at a time.
 const ENOUGH_IDS: usize = 2;
+
+/// How many warnings of one kind are spelled out.
+const SHOWN_WARNINGS: usize = 3;
+
+/// Warnings of one kind, of which only the first few are kept.
+#[derive(Default)]
+pub(crate) struct Warnings {
+    shown: Vec<String>,
+    rest: u64,
+}
+
+impl Warnings {
+    pub fn push(&mut self, warning: impl FnOnce() -> String) {
+        if self.shown.len() < SHOWN_WARNINGS {
+            self.shown.push(warning());
+        } else {
+            self.rest += 1;
+        }
+    }
+
+    /// Adds them to `out`; `rest` says how many more there are.
+    pub fn add_to(self, out: &mut Vec<String>, rest: impl FnOnce(u64) -> String) {
+        out.extend(self.shown);
+        if self.rest > 0 {
+            out.push(rest(self.rest));
+        }
+    }
+}
 
 pub(crate) struct Input {
     pub path: PathBuf,
@@ -57,12 +86,14 @@ pub(crate) fn prepare(paths: &[PathBuf], warnings: &mut Vec<String>) -> Vec<Inpu
         Some(name) if !ambiguous => name,
         _ => path.display().to_string(),
     };
+    let mut given_again = Warnings::default();
     for path in repeated {
-        let name = name(path);
-        warnings.push(format!(
-            "{name} was given more than once. It was read once."
-        ));
+        given_again.push(|| format!("{} was given more than once. It was read once.", name(path)));
     }
+    given_again.add_to(warnings, |n| {
+        let files = count(n, "more file");
+        format!("Also {files} given more than once, each read once.")
+    });
     let given: Vec<Input> = unique
         .iter()
         .map(|path| Input {

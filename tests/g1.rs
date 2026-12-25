@@ -634,3 +634,47 @@ fn a_log_knows_whether_it_may_have_had_gc() {
     ));
     assert!(may_have_gc("[1.000s][gc] GC(0"));
 }
+
+#[test]
+fn a_pause_with_the_same_id_and_another_name_does_not_end_one() {
+    let start = "[1.000s][gc,start] GC(1) Pause Young (Concurrent Start) (G1 Humongous Allocation)";
+    let remark = "[2.000s][gc] GC(1) Pause Remark 60M->60M(64M) 1.0ms";
+    let remark_start = "[2.000s][gc,start] GC(1) Pause Remark";
+    for lines in [vec![start, remark_start, remark], vec![start, remark]] {
+        let got = log(&format!("[0.000s][gc] Using G1\n{}\n", lines.join("\n")));
+        assert_eq!(
+            unfinished(&got),
+            [(1, 1, "Pause Young", false)],
+            "{lines:?}"
+        );
+    }
+}
+
+#[test]
+fn a_start_line_cut_before_the_name_is_an_unfinished_pause() {
+    for end in ["", "G", "GC", "GC(", "GC(12", "GC(12)", "GC(12) Pau"] {
+        let got = log(&format!(
+            "[0.000s][gc] Using G1\n[1.000s][info][gc,start   ] {end}"
+        ));
+        assert_eq!(unfinished(&got), [(1, 1, "a pause", true)], "{end:?}");
+        assert!(got.may_have_gc);
+    }
+    // With its line end, or without the start tag, nothing says that a pause began.
+    for line in [
+        "[1.000s][gc,start] \n",
+        "[1.000s][gc,heap] GC(1",
+        "[1.000s][gc,start] Hello",
+    ] {
+        let got = log(&format!("[0.000s][gc] Using G1\n{line}"));
+        assert_eq!(unfinished(&got), [], "{line:?}");
+    }
+}
+
+#[test]
+fn refinement_statistics_are_not_unread_work() {
+    let got = log(
+        "[0.000s][gc] Using G1\n[1.000s][debug][gc,ergo,refine] GC(0) Concurrent \
+                   refinement times: Logged Cards Scan time goal: 10.00ms HCC time: 0.00ms\n",
+    );
+    assert_eq!((got.unrecognized, got.unread_pauses), (0, 0));
+}

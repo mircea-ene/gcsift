@@ -30,7 +30,8 @@ pub struct PauseStats {
 pub struct Summary {
     pub collector: Collector,
     pub jdk: Option<String>,
-    pub runs: u32,
+    /// `None` in a mixed log.
+    pub runs: Option<u32>,
     pub wall_s: Option<f64>,
     /// The clock of the times in `longest`.
     pub clock: Option<Clock>,
@@ -40,6 +41,11 @@ pub struct Summary {
     /// Whether there may have been GC, though `pauses` may have nothing of it.
     #[serde(skip)]
     pub may_have_gc: bool,
+    /// Lines of several JVMs are mixed, so there is no run time, throughput or allocation rate.
+    #[serde(skip)]
+    pub mixed: bool,
+    #[serde(skip)]
+    pub cut_off: bool,
     pub full_gcs: usize,
     /// Pauses by cause, by total time, largest first.
     #[serde(serialize_with = "causes_as_objects")]
@@ -70,8 +76,10 @@ impl Summary {
             } else {
                 format!("the log has no end for {}", last.name)
             })
+        } else if self.unread_pauses > 0 {
+            Some("the log has a pause that could not be read".into())
         } else {
-            (self.unread_pauses > 0).then(|| "the log has a pause that could not be read".into())
+            self.cut_off.then(|| "the log is cut off".into())
         }
     }
 }
@@ -121,12 +129,14 @@ pub fn summarize(log: &Log) -> Summary {
     Summary {
         collector: log.collector,
         jdk: log.jdk.clone(),
-        runs: log.runs,
+        runs: (!log.mixed).then_some(log.runs),
         wall_s: log.wall_s,
         clock: log.clock,
         throughput_pct,
         pauses,
         may_have_gc: log.may_have_gc,
+        mixed: log.mixed,
+        cut_off: log.cut_off,
         full_gcs,
         by_cause,
         longest: longest.into_iter().cloned().collect(),
@@ -261,6 +271,8 @@ mod tests {
             unread_pauses: 0,
             unfinished: Vec::new(),
             may_have_gc: false,
+            mixed: false,
+            cut_off: false,
             warnings: Vec::new(),
             max_heap_kb: vec![None],
         }
@@ -516,7 +528,7 @@ mod tests {
         let s = summarize(&input);
         assert_eq!(s.collector, Collector::G1);
         assert_eq!(s.jdk.as_deref(), Some("17.0.7"));
-        assert_eq!((s.runs, s.stalls, s.unrecognized), (3, 4, 5));
+        assert_eq!((s.runs, s.stalls, s.unrecognized), (Some(3), 4, 5));
         assert_eq!(s.warnings, ["cut off"]);
         assert_eq!(s.max_heap_kb, [Some(1024), None, None]);
     }
