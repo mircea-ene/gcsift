@@ -167,13 +167,16 @@ fn a_closed_pipe_ends_quietly() {
 
 #[test]
 fn help_says_what_works_today() {
-    for args in [&["--help"][..], &["report", "--help"], &["check", "--help"]] {
+    for args in [
+        &["--help"][..],
+        &["report", "--help"],
+        &["check", "--help"],
+        &["compare", "--help"],
+    ] {
         let output = gcsift().args(args).output().unwrap();
         assert!(output.status.success());
         let help = String::from_utf8(output.stdout).unwrap().to_lowercase();
-        for missing in ["html", "compare"] {
-            assert!(!help.contains(missing), "{help}");
-        }
+        assert!(!help.contains("html"), "{help}");
         for present in ["jdk 9", "jdk 8", "g1"] {
             assert!(help.contains(present), "{help}");
         }
@@ -334,5 +337,164 @@ fn check_keeps_its_exit_code_when_the_pipe_is_closed() {
         .wait_with_output()
         .unwrap();
     assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(1));
+}
+
+/// Exit code, stdout and stderr of `gcsift compare BEFORE AFTER ARGS`.
+fn compare(before: &Path, after: &Path, args: &[&str]) -> (i32, String, String) {
+    run("compare", &[before, after], args)
+}
+
+/// The words of the table row of a metric.
+#[track_caller]
+fn row(out: &str, metric: &str) -> String {
+    let line = out
+        .lines()
+        .find(|line| line.starts_with(metric))
+        .unwrap_or_else(|| panic!("no `{metric}` in:\n{out}"));
+    line.split_whitespace().collect::<Vec<_>>().join(" ")
+}
+
+#[test]
+fn compare_shows_both_logs_and_the_change() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = pauses_log(dir.path(), "before.log", 1, &[10.0; 100]);
+    let after = pauses_log(dir.path(), "after.log", 1, &[12.0; 100]);
+    let (code, out, err) = compare(&before, &after, &[]);
+    assert_eq!((code, err.as_str()), (0, ""), "{out}");
+    assert_eq!(
+        row(&out, "P99 pause"),
+        "P99 pause 10.000 ms 12.000 ms +20.0% worse"
+    );
+    assert!(row(&out, "throughput").contains("points) worse"), "{out}");
+    assert_eq!(
+        row(&out, "full GCs per hour"),
+        "full GCs per hour 0.00 0.00 0.0%"
+    );
+    assert!(out.lines().all(|line| line.len() <= 100), "{out}");
+}
+
+#[test]
+fn compare_fails_only_past_the_threshold() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = |name, ms| pauses_log(dir.path(), name, 1, &[ms; 100]);
+    let before = log("before.log", 1.0);
+    // In binary floating point, 1.1 is more than 10% above 1.0.
+    for (after, pct, expected) in [
+        (1.1, "10", 0),
+        (1.2, "10", 1),
+        (1.2, "20", 0),
+        (0.5, "0", 0),
+        (1.0, "0", 0),
+    ] {
+        let after = log("after.log", after);
+        let (code, out, _) = compare(&before, &after, &["--fail-above", pct]);
+        assert_eq!(code, expected, "{pct}: {out}");
+    }
+    let after = log("after.log", 1.2);
+    let (_, out, _) = compare(&before, &after, &["--fail-above", "10"]);
+    assert!(
+        out.contains("FAIL  P99 pause is worse by 20.0%, more than 10%"),
+        "{out}"
+    );
+}
+
+#[test]
+fn compare_fails_when_full_gcs_appear() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = pauses_log(dir.path(), "before.log", 1, &[1.0; 100]);
+    let text = fs::read_to_string(&before).unwrap();
+    let full = text.replacen("Pause Young (Normal)", "Pause Full", 1);
+    let after = write_log(dir.path(), "after.log", &full);
+    let (code, out, _) = compare(&before, &after, &["--fail-above", "1000"]);
+    assert_eq!(code, 1);
+    assert!(out.contains("FAIL  full GCs per hour rose from 0"), "{out}");
+}
+
+#[test]
+fn compare_does_not_pass_what_it_cannot_compare() {
+    let dir = tempfile::tempdir().unwrap();
+    let pauses = pauses_log(dir.path(), "pauses.log", 1, &[1.0; 100]);
+    let none = write_log(
+        dir.path(),
+        "none.log",
+        "[0.000s][info][gc] Using G1\n[90.000s][info][gc] GC(0) Concurrent Mark Cycle 5.000ms\n",
+    );
+    let (code, out, _) = compare(&pauses, &none, &["--fail-above", "10"]);
+    assert_eq!(code, 1);
+    assert_eq!(row(&out, "P50 pause"), "P50 pause 1.000 ms not available");
+    assert!(
+        out.contains("FAIL  P50 pause is not available after"),
+        "{out}"
+    );
+    let (code, out, _) = compare(&none, &pauses, &["--fail-above", "10"]);
+    assert_eq!(code, 1);
+    assert!(
+        out.contains("FAIL  P50 pause is not available before"),
+        "{out}"
+    );
+    let (code, out, _) = compare(&none, &none, &["--fail-above", "10"]);
+    assert_eq!(code, 1);
+    assert!(out.contains("FAIL  no pause figures to compare"), "{out}");
+    assert_eq!(compare(&pauses, &none, &[]).0, 0);
+}
+
+#[test]
+fn compare_warns_about_each_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let few = pauses_log(dir.path(), "few.log", 1, &[1.0; 29]);
+    let enough = pauses_log(dir.path(), "enough.log", 3, &[1.0; 30]);
+    let text = fs::read_to_string(&enough).unwrap();
+    let odd = write_log(
+        dir.path(),
+        "odd.log",
+        &format!("{text}[99.000s][info][gc] GC(30) Pause Mystery 1.000ms\n"),
+    );
+    let (_, _, err) = compare(&few, &odd, &[]);
+    let about = |file: &str| {
+        err.lines()
+            .filter(|line| line.contains(file))
+            .collect::<Vec<_>>()
+            .join("\n")
+    };
+    assert!(about("few.log").contains("29 pauses"), "{err}");
+    assert!(about("few.log").contains("1 minute"), "{err}");
+    assert!(about("odd.log").contains("not recognized"), "{err}");
+    assert!(!about("odd.log").contains("pauses"), "{err}");
+    assert!(!about("odd.log").contains("minute"), "{err}");
+}
+
+#[test]
+fn compare_names_the_file_it_cannot_read() {
+    let dir = tempfile::tempdir().unwrap();
+    let good = fixture("g1.log");
+    let bad = write_log(dir.path(), "bad\u{1b}.log", "hello\n");
+    let (code, out, err) = compare(&good, &bad, &[]);
+    assert_eq!((code, out.as_str()), (2, ""));
+    assert!(err.contains("bad") && !err.contains('\u{1b}'), "{err:?}");
+    let (code, _, err) = compare(Path::new("no-such.log"), &good, &[]);
+    assert_eq!(code, 2);
+    assert_eq!(err.matches("no-such.log").count(), 1, "{err}");
+    for pct in ["-1", "NaN", "inf", "ten"] {
+        let arg = format!("--fail-above={pct}");
+        assert_eq!(compare(&good, &good, &[&arg]).0, 2, "{pct}");
+    }
+}
+
+#[test]
+fn compare_keeps_its_exit_code_when_the_pipe_is_closed() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gcsift"))
+        .arg("compare")
+        .args([fixture("g1.log"), fixture("g1_basic.log")])
+        .args(["--fail-above", "0"])
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+        .wait_with_output()
+        .unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("standard output"));
     assert_eq!(output.status.code(), Some(1));
 }

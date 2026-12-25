@@ -4,12 +4,11 @@
 
 gcsift reads JVM garbage collection logs and tells you whether GC caused a problem, which event did it, and whether your tuning change helped.
 
-> **Status: early development.** `gcsift report` and `gcsift check` work for G1 logs. The rest is planned.
+> **Status: early development.** `gcsift report`, `gcsift check` and `gcsift compare` work for G1 logs. The rest is planned.
 
 ## Planned for the first version
 
 - Text, JSON and self-contained HTML reports
-- `compare`: before and after a tuning change
 - G1, Parallel, Serial, ZGC (including generational) and Shenandoah
 - Runs locally: no uploads, no JVM, no GUI
 

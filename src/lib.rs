@@ -1,5 +1,6 @@
 pub mod check;
 mod collector;
+pub mod compare;
 pub mod findings;
 mod input;
 pub mod line;

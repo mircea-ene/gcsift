@@ -5,6 +5,7 @@ use std::process::ExitCode;
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use gcsift::check::{Limits, check, lines};
+use gcsift::compare::{compare, doubts, failures, table};
 use gcsift::findings::find;
 use gcsift::parse::parse_files;
 use gcsift::report;
@@ -25,6 +26,7 @@ struct Cli {
 enum Command {
     Report(ReportArgs),
     Check(CheckArgs),
+    Compare(CompareArgs),
 }
 
 /// Explain a log: problems, what to try, and pause statistics
@@ -77,6 +79,33 @@ struct CheckArgs {
     min_throughput: Option<f64>,
 }
 
+/// Compare two logs, such as before and after a tuning change
+///
+/// Prints pause, throughput, full GC and allocation figures of both logs and how they changed.
+/// Exit code 0: compared. 1: --fail-above is given and something is worse or cannot be compared.
+/// 2: the command or a log cannot be read.
+///
+/// Reads unified logs of JDK 9 and later, written by G1. Does not support JDK 8 logs.
+#[derive(Args)]
+#[command(verbatim_doc_comment)]
+struct CompareArgs {
+    /// The log from before the change, plain or gzip
+    before: PathBuf,
+    /// The log from after the change
+    after: PathBuf,
+    /// Exit with 1 if a figure is worse by more than this many percent, or rose from 0
+    #[arg(long, value_name = "PCT", value_parser = threshold)]
+    fail_above: Option<f64>,
+}
+
+fn threshold(value: &str) -> Result<f64, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|pct: &f64| *pct >= 0.0 && pct.is_finite())
+        .ok_or_else(|| "expected a number that is 0 or more".to_string())
+}
+
 /// Milliseconds from `200`, `200ms` or `0.2s`.
 fn duration_ms(value: &str) -> Result<f64, String> {
     let (number, exponent) = if let Some(number) = value.strip_suffix("ms") {
@@ -122,6 +151,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Report(args) => run_report(&args),
         Command::Check(args) => run_check(&args),
+        Command::Compare(args) => run_compare(&args),
     };
     result.unwrap_or_else(|message| fail(&format!("gcsift: {}", message.replace('\n', " "))))
 }
@@ -175,6 +205,46 @@ fn run_check(args: &CheckArgs) -> Result<ExitCode, String> {
     } else {
         ExitCode::from(1)
     })
+}
+
+fn run_compare(args: &CompareArgs) -> Result<ExitCode, String> {
+    let paths = [&args.before, &args.after];
+    let names = paths.map(|path| path.display().to_string());
+    let read = |side: usize| {
+        let log = parse_files(std::slice::from_ref(paths[side])).map_err(|e| {
+            // Not every error says which file it is about.
+            let (message, name) = (e.to_string(), &names[side]);
+            if message.starts_with(name.as_str()) {
+                message
+            } else {
+                format!("{name}: {message}")
+            }
+        })?;
+        let summary = summarize(&log);
+        warn_about_data(&format!("{}: ", names[side]), &summary);
+        Ok::<_, String>(summary)
+    };
+    let (before, after) = (read(0)?, read(1)?);
+    for doubt in doubts(&before, &after, [&names[0], &names[1]]) {
+        say(&format!("gcsift: {}", doubt.replace('\n', " ")));
+    }
+    let deltas = compare(&before, &after);
+    let mut text = table(&deltas);
+    let mut code = ExitCode::SUCCESS;
+    if let Some(max_pct) = args.fail_above {
+        let failures = failures(&deltas, max_pct);
+        text.push('\n');
+        if failures.is_empty() {
+            text.push_str(&format!("PASS  nothing is worse by more than {max_pct}%\n"));
+        } else {
+            code = ExitCode::from(1);
+            for failure in failures {
+                text.push_str(&format!("FAIL  {failure}\n"));
+            }
+        }
+    }
+    print(&text).map_err(|e| format!("standard output: {e}"))?;
+    Ok(code)
 }
 
 fn run_report(args: &ReportArgs) -> Result<ExitCode, String> {
