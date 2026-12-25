@@ -195,6 +195,49 @@ fn equal_jvms_in_a_ring_are_told_apart_by_file_number() {
 }
 
 #[test]
+fn idle_jvm_in_a_ring_of_files_is_one_run() {
+    // One safepoint a second and few GCs, so ids are far from the ends of a file or missing.
+    for every in [300, 900, 3600, 7200] {
+        let mut lines = vec![BANNER.to_string()];
+        for t in 1..20_000 {
+            lines.push(format!(
+                "[{t}.000s][safepoint] Safepoint \"Cleanup\", Reaching safepoint: 1000 ns, \
+                 At safepoint: 1000 ns, Total: 2000 ns\n"
+            ));
+            if t % every == 0 {
+                let id = 2 * (t / every);
+                lines.push(format!("[{t}.500s][gc] GC({id}) {YOUNG}\n"));
+                // A cycle ends under its older id, and may do so long after the last pause.
+                lines.push(format!("[{t}.600s][gc] GC({}) {YOUNG}\n", id + 1));
+                lines.push(format!(
+                    "[{t}.700s][gc] GC({id}) Concurrent Mark Cycle 5.0ms\n"
+                ));
+            }
+        }
+        let files: Vec<String> = lines.chunks(5100).map(|part| part.concat()).collect();
+        let truth = log(&files.concat());
+        assert_eq!(truth.runs, 1);
+        let ring = ["gc.log.1", "gc.log.2", "gc.log.0", "gc.log"];
+        let mut named: Vec<_> = ring
+            .into_iter()
+            .zip(files.iter().map(|f| f.as_str()))
+            .collect();
+        named.sort();
+        let shell = parse_texts(&[named[0], named[1], named[2], named[3]]);
+        assert_eq!((shell.runs, shell.wall_s), (1, truth.wall_s), "{every}");
+        assert_eq!(shell.events, truth.events, "{every}");
+        assert_eq!(
+            shell.warnings,
+            ["The files were read in time order: gc.log.1, gc.log.2, gc.log.0, gc.log."],
+            "{every}"
+        );
+        // Without the current file.
+        let numbered = parse_texts(&named[1..]);
+        assert_eq!((numbered.runs, numbered.warnings.len()), (1, 1), "{every}");
+    }
+}
+
+#[test]
 fn files_of_two_jvms_are_not_sorted_into_one_run() {
     let old = pauses(510.0, 1000.0, 51..=100);
     for newest in [40, 100] {
@@ -545,6 +588,47 @@ fn startup_line_before_the_banner_starts_a_run() {
     let log = log(&(run("07", "07:05") + &run("09", "09:01") + &run("11", "11:01")));
     assert_eq!(log.runs, 3);
     close(log.wall_s.unwrap(), 420.0);
+}
+
+#[test]
+fn lines_before_a_banner_belong_to_its_run() {
+    let line = |time: &str, msg: &str| format!("[2023-12-06T{time}.000+0000]{msg}\n");
+    let gc = format!("[gc] GC(0) {YOUNG}");
+    // JDK 11, then JDK 17 with debug logging.
+    for early in [
+        "[gc,heap] Heap region size: 1M",
+        "[gc,heap] Minimum heap 8388608  Initial heap 134217728  Maximum heap 134217728",
+    ] {
+        let start = |time: &str| line(time, early) + &line(time, "[gc] Using G1");
+        let second = start("09:00:00") + &line("09:01:00", &gc);
+        for (last, end) in [
+            // Collected or not, and exited, killed or idle until it was killed.
+            ("07:05:00", "[gc,heap,exit] Heap"),
+            ("07:05:00", gc.as_str()),
+            (
+                "07:05:00",
+                "[safepoint] Safepoint \"X\", Reaching safepoint: 1 ns, Total: 2 ns",
+            ),
+        ] {
+            for collected in [false, true] {
+                let mut first = start("07:00:00") + &line("07:00:00", "[gc,init] Version: 17");
+                if collected {
+                    first += &line("07:00:01", &gc);
+                }
+                first += &line(last, end);
+                let joined = log(&(first.clone() + &second));
+                assert_eq!(joined.runs, 2, "{early} {end} {collected}");
+                close(joined.wall_s.unwrap(), 360.0);
+                let files = parse_texts(&[("a", &first), ("b", &second)]);
+                assert_eq!((files.runs, files.wall_s), (2, joined.wall_s));
+                // The file may even change between those lines and the banner.
+                let (early, banner) = second.split_once('\n').unwrap();
+                let first = format!("{first}{early}\n");
+                let files = parse_texts(&[("a", &first), ("b", banner)]);
+                assert_eq!((files.runs, files.wall_s), (2, joined.wall_s));
+            }
+        }
+    }
 }
 
 #[test]

@@ -209,9 +209,11 @@ impl Reader {
     fn banner(&mut self, l: &Line) -> Result<(), Error> {
         // Every JVM logs one before its first GC.
         if self.run.tagged.is_some() {
-            self.next_run(false);
+            let next = self.run.split_at_banner(l);
+            self.next_run(next);
         }
         self.track_run(l);
+        self.run.settle();
         self.run.headless = false;
         self.run.tagged.get_or_insert(l.has_gc_tag());
         match collector::from_banner(l.msg) {
@@ -224,9 +226,7 @@ impl Reader {
     /// show a restart.
     fn track_run(&mut self, l: &Line) {
         if self.run.uptime_went_back(l) {
-            self.next_run(true);
-        } else if self.run.starts_up_again(l) {
-            self.next_run(false);
+            self.next_run(Run::new(true));
         } else if self.run.ids_went_back(l) {
             self.run.extend(l);
             self.restart_before_this_line();
@@ -248,8 +248,7 @@ impl Reader {
     fn restart_before_this_line(&mut self) {
         let ended = self.log.runs;
         let next = self.run.split();
-        self.next_run(true);
-        self.run = next;
+        self.next_run(next);
         let Some(start) = self.run.start() else {
             return;
         };
@@ -259,9 +258,8 @@ impl Reader {
         }
     }
 
-    /// `headless` means that nothing from the new JVM's startup was seen.
-    fn next_run(&mut self, headless: bool) {
-        let ended = std::mem::replace(&mut self.run, Run::new(headless));
+    fn next_run(&mut self, next: Run) {
+        let ended = std::mem::replace(&mut self.run, next);
         self.finished.push(ended.finish());
         self.parser = None;
         self.log.runs += 1;

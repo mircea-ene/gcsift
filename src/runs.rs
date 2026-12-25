@@ -50,10 +50,10 @@ pub(crate) struct Run {
     older_id: Option<u64>,
     /// Lines after the last one that is surely of this run. Used only without uptime.
     unsettled: Option<Unsettled>,
+    /// The latest of them that may be the next JVM's startup, which logs before its banner.
+    startup: Option<Unsettled>,
     /// The current file, until its first new GC id shows that it continues this run.
     file: Option<FileStart>,
-    /// The first line tagged `init`, up to its colon.
-    first_init: Option<String>,
     /// Whether it began without a banner or other startup line.
     pub headless: bool,
 }
@@ -86,6 +86,21 @@ struct Unsettled {
     silence: Span,
 }
 
+impl Unsettled {
+    /// Adds a line at `now`; `last` is the time of the line before it.
+    fn add(unsettled: &mut Option<Unsettled>, last: f64, now: f64) {
+        let silence = Span { first: last, last };
+        let u = unsettled.get_or_insert(Unsettled { last, silence });
+        if now - last > u.silence.last - u.silence.first {
+            u.silence = Span {
+                first: last,
+                last: now,
+            };
+        }
+        u.last = u.last.max(now);
+    }
+}
+
 /// A run that has ended.
 pub(crate) struct FinishedRun {
     pub span: Option<Span>,
@@ -101,12 +116,14 @@ impl Run {
     }
 
     pub fn start_file(&mut self, name: String) {
-        self.settle();
+        // The last lines stay unsettled: a banner that starts this file may be about them.
+        let mut wall = self.wall;
+        Span::extend(&mut wall, self.unsettled.as_ref().map(|u| u.last));
         self.file = Some(FileStart {
             name,
             before: Clocks {
                 uptime: self.uptime,
-                wall: self.wall,
+                wall,
             },
             since: Clocks::default(),
         });
@@ -115,15 +132,6 @@ impl Run {
     pub fn uptime_went_back(&self, l: &Line) -> bool {
         matches!((l.uptime, self.uptime),
             (Some(now), Some(seen)) if now < seen.last - MAX_JITTER_S)
-    }
-
-    /// Whether an `init` line belongs to the startup of another JVM: these come before the first
-    /// GC, and none is logged twice. JDK 25 logs the first one before its banner.
-    pub fn starts_up_again(&self, l: &Line) -> bool {
-        // Startup lines have no GC id; checking that first saves time on all others.
-        l.gc_id.is_none()
-            && l.has_tag("init")
-            && (self.newest_id.is_some() || self.first_init.as_deref() == Some(label(l.msg)))
     }
 
     /// Recognizes a restart by its GC ids. Within a file that has uptime, uptime shows it.
@@ -163,40 +171,55 @@ impl Run {
             Span::extend(&mut file.since.uptime, l.uptime);
             Span::extend(&mut file.since.wall, l.wall);
         }
-        if self.newest_id.is_none() && self.first_init.is_none() && l.has_tag("init") {
-            self.first_init = Some(label(l.msg).to_string());
-        }
         Span::extend(&mut self.uptime, l.uptime);
-        let is_settled = self.has_uptime(l)
-            || self.newest_id.is_none()
-            || l.gc_id >= self.newest_id
-            || l.has_tag("exit")
-            || l.msg == "Heap";
+        if self.has_uptime(l) {
+            Span::extend(&mut self.wall, l.wall);
+            return;
+        }
+        let (Some(now), Some(wall)) = (l.wall, self.wall) else {
+            Span::extend(&mut self.wall, l.wall);
+            return;
+        };
+        let is_exit = l.has_tag("exit") || l.msg == "Heap";
+        // No JVM collects or stops at a safepoint before its banner.
+        let may_be_startup = l.gc_id.is_none() && !l.has_tag("safepoint") && !is_exit;
+        let is_settled = is_exit || (!may_be_startup && l.gc_id >= self.newest_id);
         if is_settled {
             self.settle();
             Span::extend(&mut self.wall, l.wall);
-        } else if let (Some(now), Some(wall)) = (l.wall, self.wall) {
-            let unsettled = self.unsettled.get_or_insert(Unsettled {
-                last: wall.last,
-                silence: Span {
-                    first: wall.last,
-                    last: wall.last,
-                },
-            });
-            let silence = &mut unsettled.silence;
-            if now - unsettled.last > silence.last - silence.first {
-                *silence = Span {
-                    first: unsettled.last,
-                    last: now,
-                };
-            }
-            unsettled.last = unsettled.last.max(now);
+            return;
+        }
+        let last = self.unsettled.as_ref().map_or(wall.last, |u| u.last);
+        Unsettled::add(&mut self.unsettled, last, now);
+        if may_be_startup {
+            Unsettled::add(&mut self.startup, last, now);
+        } else {
+            self.startup = None;
         }
     }
 
-    fn settle(&mut self) {
+    /// Accepts all lines so far as this run's.
+    pub fn settle(&mut self) {
+        self.startup = None;
         let last = self.unsettled.take().map(|u| u.last);
         Span::extend(&mut self.wall, last);
+    }
+
+    /// Ends this run where the JVM that logs the banner `l` started, and returns the next run.
+    /// The lines before a banner come at once, so without uptime the start is after the longest
+    /// silence among them.
+    pub fn split_at_banner(&mut self, l: &Line) -> Run {
+        let mut next = Run::new(false);
+        self.file = None;
+        if !self.has_uptime(l) {
+            self.extend(l);
+            if let Some(Unsettled { silence, .. }) = self.startup.take() {
+                self.unsettled = None;
+                Span::extend(&mut self.wall, Some(silence.first));
+                Span::extend(&mut next.wall, Some(silence.last));
+            }
+        }
+        next
     }
 
     /// Ends this run where the next one, which it returns, must have started: at the start of the
@@ -231,9 +254,4 @@ impl Run {
             headless: self.headless,
         }
     }
-}
-
-/// `Version` of `Version: 25.0.1+8 (release)`.
-fn label(msg: &str) -> &str {
-    msg.split_once(':').map_or(msg, |(label, _)| label)
 }
