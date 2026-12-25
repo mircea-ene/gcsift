@@ -17,7 +17,9 @@ pub(crate) trait CollectorParser {
 pub(crate) fn parser_for(collector: Collector) -> Result<Box<dyn CollectorParser>, Error> {
     match collector {
         Collector::G1 => Ok(Box::new(g1::G1Parser::default())),
-        Collector::Parallel | Collector::Serial => Ok(Box::new(generational::GenerationalParser)),
+        Collector::Parallel | Collector::Serial => {
+            Ok(Box::<generational::GenerationalParser>::default())
+        }
         other => Err(Error::UnsupportedCollector(other.to_string())),
     }
 }
@@ -39,13 +41,16 @@ pub(crate) fn from_banner(msg: &str) -> Option<Result<Collector, Error>> {
     Some(collector.ok_or_else(|| Error::UnsupportedCollector(name.to_string())))
 }
 
-/// Recognizes a collector by text no other collector logs, for files that lost their first lines.
+/// Recognizes a collector by text no other collector logs, for files that lost their first lines
+/// and for those of another JVM.
 pub(crate) fn from_event(l: &Line) -> Option<Collector> {
     l.gc_id?;
     let is_any = |starts: [&str; 2]| starts.iter().any(|start| l.msg.starts_with(start));
     if g1::is_g1_only(l.msg) {
         Some(Collector::G1)
-    } else if is_any(generational::PARALLEL_GENERATIONS) {
+    } else if is_any(generational::PARALLEL_GENERATIONS)
+        || l.msg.starts_with(generational::PARALLEL_FULL_GC)
+    {
         Some(Collector::Parallel)
     } else if is_any(generational::SERIAL_GENERATIONS) {
         Some(Collector::Serial)

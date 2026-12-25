@@ -485,7 +485,16 @@ fn generational_findings(max_heap: &str, pauses: &[(f64, &str)]) -> Vec<Finding>
     parallel
 }
 
-const OLD_FULL: &str = "Full (Ergonomics) 900M->300M(1000M)";
+const OLD_FULL: &str = "Full (Allocation Failure) 900M->300M(1000M)";
+const YOUNG: &str = "Young (Allocation Failure) 900M->300M(1000M) 0.000ms";
+
+/// These pauses, each with a young GC 1 ms after it.
+fn with_young<'a>(full_gcs: &[(f64, &'a str)]) -> Vec<(f64, &'a str)> {
+    let pairs = full_gcs
+        .iter()
+        .map(|&(at, full)| [(at, full), (at + 0.001, YOUNG)]);
+    pairs.flatten().collect()
+}
 
 #[test]
 fn rare_full_gcs_are_ordinary_for_parallel_and_serial() {
@@ -499,7 +508,7 @@ fn rare_full_gcs_are_ordinary_for_parallel_and_serial() {
     has(&f.title, &["3 full GCs"]);
     has(
         &f.evidence,
-        &["999.000 ms", "1.0% of run time", "Ergonomics"],
+        &["999.000 ms", "1.0% of run time", "Allocation Failure"],
     );
     has(&f.advice, &["Nothing to do"]);
 }
@@ -509,8 +518,40 @@ fn a_long_full_gc_of_parallel_or_serial_is_a_warning() {
     let text = format!("{OLD_FULL} 1000.000ms");
     let f = only(generational_findings("1000M", &[(100.0, &text)]));
     assert_eq!(f.severity, Severity::Warning);
-    has(&f.title, &["1 full GC"]);
+    assert_eq!(f.title, "1 full GC took 1.000 s");
     has(&f.advice, &["-Xmx"]);
+    for text in [&f.title, &f.evidence, &f.advice] {
+        assert!(
+            !text.contains("longest") && !text.contains("they"),
+            "{text}"
+        );
+    }
+    let f = only(generational_findings(
+        "1000M",
+        &[(100.0, &text), (200.0, &text)],
+    ));
+    has(&f.title, &["2 full GCs, the longest 1.000 s"]);
+    has(&f.advice, &["less often"]);
+}
+
+#[test]
+fn one_full_gc_is_not_described_as_many() {
+    // Ordinary, too much of the run time, and while the heap could grow.
+    for (at, max) in [
+        (100.0, "1000M"),
+        (1.0, "1000M"),
+        (100.0, "9000M"),
+        (1.0, "9000M"),
+    ] {
+        let text = format!("{OLD_FULL} 100.000ms");
+        let found = generational_findings(max, &[(at, &text)]);
+        let f = found.iter().find(|f| f.title.contains("full GC")).unwrap();
+        for text in [&f.title, &f.evidence, &f.advice] {
+            for many in ["longest", "they ", "these", "at most"] {
+                assert!(!text.to_lowercase().contains(many), "{text}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -522,8 +563,11 @@ fn frequent_full_gcs_of_parallel_or_serial_are_judged_by_their_share_of_time() {
         (251, Severity::Critical, "25.1%"),
     ] {
         let text = format!("{OLD_FULL} {ms}.000ms");
-        let pauses: Vec<_> = (1..=10).map(|at| (f64::from(at), text.as_str())).collect();
-        let found = generational_findings("1000M", &pauses);
+        // The run ends at 10 s.
+        let pauses: Vec<_> = (1..=10)
+            .map(|at| (f64::from(at) - 0.001, text.as_str()))
+            .collect();
+        let found = generational_findings("1000M", &with_young(&pauses));
         let f = found.iter().find(|f| f.title.contains("full GC")).unwrap();
         assert_eq!(f.severity, severity, "{ms}");
         has(&f.evidence, &[share]);
@@ -548,7 +592,7 @@ fn full_gcs_that_pile_up_at_the_end_are_critical() {
         .map(|n| (86_400.0 + 0.32 * f64::from(n), text.as_str()))
         .collect();
     assert_eq!(
-        only(generational_findings("1000M", &pauses)).severity,
+        only(generational_findings("1000M", &with_young(&pauses))).severity,
         Severity::Info
     );
 }
@@ -632,4 +676,245 @@ fn a_reached_metaspace_limit_is_critical_for_parallel_and_serial() {
             "class loader leak",
         ],
     );
+}
+
+#[test]
+fn metaspace_full_gcs_are_also_judged_by_their_time() {
+    let found = |pauses: &[(f64, &str)]| {
+        let found = generational_findings("1000M", pauses);
+        found
+            .into_iter()
+            .find(|f| f.title.contains("metaspace"))
+            .unwrap()
+    };
+    let long = "Full (Metadata GC Threshold) 900M->900M(1000M) 5000.000ms";
+    let f = found(&[(9000.0, long)]);
+    assert_eq!(f.severity, Severity::Warning);
+    has(&f.advice, &["-XX:MetaspaceSize", "-XX:MaxMetaspaceSize"]);
+    assert!(!f.advice.contains("normal"), "{}", f.advice);
+
+    // Seven that leave no time between.
+    let row: Vec<_> = (0..7)
+        .map(|n| (100.0 + 0.006 * f64::from(n), METASPACE))
+        .collect();
+    let f = found(&row);
+    assert_eq!(f.severity, Severity::Critical);
+    has(&f.evidence, &["5 in a row"]);
+    assert!(!f.advice.contains("normal"), "{}", f.advice);
+
+    let often = "Full (Metadata GC Threshold) 9M->9M(1000M) 100.000ms";
+    let f = found(&[(1.0, often), (2.0, often), (3.0, often)]);
+    assert_eq!(f.severity, Severity::Warning);
+    has(&f.evidence, &["10.0% of run time"]);
+}
+
+/// A full GC every 100 s that leaves this much of an old generation of this capacity, in kilobytes,
+/// in a heap of 300 MB with a young generation of 100 MB, 10 MB of it for each survivor space.
+fn old_generation_findings(max_heap: Option<&str>, left: &[(u32, u32)]) -> Vec<Finding> {
+    let [parallel, old_jdk, serial] = [
+        ("Parallel", "PSYoungGen", "ParOldGen", "(1K)"),
+        // Until JDK 12 the capacity was only logged once.
+        ("Parallel", "PSYoungGen", "ParOldGen", ""),
+        ("Serial", "DefNew", "Tenured", "(1K)"),
+    ]
+    .map(|(name, young, old, before)| {
+        let mut text = format!("[0.000s][info][gc] Using {name}\n");
+        if let Some(max) = max_heap {
+            text += &format!("[0.000s][info][gc,init] Heap Max Capacity: {max}\n");
+        }
+        for (id, (after, capacity)) in left.iter().enumerate() {
+            let at = (id + 1) * 100;
+            let total = (capacity >> 10) + 90;
+            let after_mb = after >> 10;
+            text += &format!(
+                "[{at}.000s][info][gc,heap] GC({id}) {young}: 9K{before}->0K(92160K) Eden: \
+                 9K(81920K)->0K(81920K) From: 0K(10240K)->0K(10240K)\n\
+                 [{at}.000s][info][gc,heap] GC({id}) {old}: 9K{before}->{after}K({capacity}K)\n\
+                 [{at}.000s][info][gc] GC({id}) Pause Full (Allocation Failure) \
+                 290M->{after_mb}M({total}M) 9.000ms\n"
+            );
+        }
+        findings_of(&text)
+    });
+    assert_eq!(parallel, old_jdk);
+    assert_eq!(parallel, serial);
+    parallel
+}
+
+const FULL_OLD: &str = "The old generation stays nearly full after a full GC";
+
+fn full_old(found: &[Finding]) -> Option<&Finding> {
+    found.iter().find(|f| f.title == FULL_OLD)
+}
+
+#[test]
+fn an_old_generation_that_cannot_grow_and_stays_full_is_reported() {
+    const MB: u32 = 1024;
+    let capacity = 200 * MB;
+    for (left, severity) in [
+        (160 * MB, None),
+        (161 * MB, Some(Severity::Warning)),
+        (190 * MB, Some(Severity::Warning)),
+        (191 * MB, Some(Severity::Critical)),
+    ] {
+        // With the maximum, one full GC is enough. Without it, a second one shows that the old
+        // generation did not grow.
+        for (max, full_gcs) in [(Some("300M"), 1), (None, 2)] {
+            let found = old_generation_findings(max, &vec![(left, capacity); full_gcs]);
+            let f = full_old(&found);
+            assert_eq!(f.map(|f| f.severity), severity, "{left} {max:?}");
+            if let Some(f) = f {
+                has(&f.evidence, &["200 MB"]);
+                has(&f.advice, &["-Xmx", "leak"]);
+                let texts = found.iter().map(|f| f.advice.as_str()).collect::<String>();
+                assert!(!texts.contains("Nothing to do"), "{texts}");
+            }
+        }
+    }
+    let f = old_generation_findings(None, &[(191 * MB, capacity)]);
+    assert_eq!(full_old(&f), None);
+}
+
+#[test]
+fn an_old_generation_that_can_grow_is_not_full() {
+    const MB: u32 = 1024;
+    // The JVM shrinks and grows the capacity with what is in use.
+    let growing = [(28 * MB, 30 * MB), (28 * MB, 30 * MB), (58 * MB, 60 * MB)];
+    for max in [Some("300M"), None] {
+        let found = old_generation_findings(max, &growing);
+        assert_eq!(full_old(&found), None, "{max:?}");
+    }
+    // A peak that the next full GCs clean up.
+    let peak = [195, 50, 50, 50].map(|left| (left * MB, 200 * MB));
+    assert_eq!(
+        full_old(&old_generation_findings(Some("300M"), &peak)),
+        None
+    );
+}
+
+#[test]
+fn collections_that_are_all_full_gcs_are_a_warning() {
+    let full = "Full (Allocation Failure) 274M->198M(291M) 30.000ms";
+    let failed = "Young (Allocation Failure) 274M->274M(291M) 0.100ms";
+    let freed = "Young (Allocation Failure) 274M->240M(291M) 1.000ms";
+    // Serial tries a young GC before each full GC.
+    for (cycle, severity) in [
+        (vec![full], Severity::Warning),
+        (vec![failed, full], Severity::Warning),
+        (vec![freed, full], Severity::Info),
+    ] {
+        let pauses: Vec<_> = (1..=10)
+            .map(f64::from)
+            .zip(cycle.iter().copied().cycle())
+            .collect();
+        let f = only(generational_findings("304M", &pauses));
+        assert_eq!(f.severity, severity, "{cycle:?}");
+        if severity == Severity::Warning {
+            has(&f.evidence, &["in a row"]);
+            has(&f.advice, &["-Xmx", "leak"]);
+        }
+    }
+}
+
+#[test]
+fn advice_to_do_nothing_does_not_contradict_another_finding() {
+    // The heap finding.
+    let found = generational_findings(
+        "1000M",
+        &[(
+            1000.0,
+            "Full (Allocation Failure) 950M->850M(1000M) 300.000ms",
+        )],
+    );
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Critical);
+    has(&found[1].advice, &["See the other findings"]);
+    // The throughput finding, for pauses that are mostly young GCs.
+    let young = "Young (Allocation Failure) 900M->300M(1000M) 100.000ms";
+    let full = format!("{OLD_FULL} 10.000ms");
+    let found = generational_findings("1000M", &[(1.0, young), (2.0, &full)]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    has(&found[0].title, &["Throughput"]);
+    has(&found[1].advice, &["See the other findings"]);
+}
+
+#[test]
+fn full_gcs_of_a_heap_that_can_grow_ask_for_a_larger_start() {
+    // From a real run with -Xms16m -Xmx1g.
+    let pauses = [
+        (0.037, "Full (Allocation Failure) 13M->13M(31M) 2.163ms"),
+        (0.045, "Full (Allocation Failure) 24M->24M(56M) 3.516ms"),
+        (0.060, "Full (Allocation Failure) 43M->43M(100M) 8.087ms"),
+        (0.093, "Full (Allocation Failure) 77M->76M(178M) 20.069ms"),
+        (0.167, "Full (Allocation Failure) 138M->138M(320M) 42.264ms"),
+        (0.300, "Full (Allocation Failure) 247M->247M(571M) 79.342ms"),
+    ];
+    let found = generational_findings("1G", &pauses);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    for f in &found {
+        assert_eq!(f.severity, Severity::Warning, "{f:#?}");
+        has(
+            &f.advice,
+            &["still grow", "-Xms"][usize::from(!f.title.contains("Throughput"))..],
+        );
+        for text in ["too small", "leak", "Raise -Xmx"] {
+            assert!(!f.advice.contains(text), "{}", f.advice);
+        }
+    }
+    let f = found
+        .iter()
+        .find(|f| f.title.contains("6 full GCs"))
+        .unwrap();
+    has(&f.title, &["could still grow"]);
+    has(&f.evidence, &["at most 320 MB", "maximum of 1 GB"]);
+
+    // Later, the same is no more than a note.
+    let later = pauses.map(|(at, text)| (at * 100.0, text));
+    let f = only(generational_findings("1G", &later));
+    assert_eq!(f.severity, Severity::Info);
+    has(&f.advice, &["normal", "-Xms"]);
+
+    // Without the maximum, the size that the heap reached tells the same.
+    let lines = (0..)
+        .zip(later)
+        .map(|(id, (at, text))| format!("[{at:.3}s][info][gc] GC({id}) Pause {text}\n"));
+    let text = format!(
+        "[0.000s][info][gc] Using Serial\n{}",
+        lines.collect::<String>()
+    );
+    let f = only(findings_of(&text));
+    assert_eq!(f.severity, Severity::Info);
+    has(&f.evidence, &["320 MB", "571 MB at another time"]);
+}
+
+#[test]
+fn a_leak_that_fills_a_grown_heap_stays_critical() {
+    let small = "Full (Allocation Failure) 90M->80M(100M) 10.000ms";
+    let grown = "Full (Allocation Failure) 990M->700M(1000M) 100.000ms";
+    let mut pauses = vec![
+        (1.0, small),
+        (2.0, "Young (Allocation Failure) 95M->85M(1000M) 1.000ms"),
+    ];
+    pauses.extend((0..10).map(|n| (100.0 + 0.11 * f64::from(n), grown)));
+    let found = generational_findings("1000M", &pauses);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Critical);
+    has(&found[0].title, &["10 full GCs"]);
+    has(&found[0].advice, &["-Xmx", "leak"]);
+    assert_eq!(found[1].severity, Severity::Info);
+    has(&found[1].title, &["1 full GC while"]);
+}
+
+#[test]
+fn little_evidence_is_not_critical() {
+    // One full GC, and a run of less than a second.
+    let full = format!("{OLD_FULL} 140.000ms");
+    let short: Vec<_> = (0..4)
+        .map(|n| (0.2 + 0.2 * f64::from(n), full.as_str()))
+        .collect();
+    for pauses in [vec![(0.5, full.as_str())], with_young(&short)] {
+        for f in generational_findings("1000M", &pauses) {
+            assert_eq!(f.severity, Severity::Warning, "{f:#?}");
+        }
+    }
 }

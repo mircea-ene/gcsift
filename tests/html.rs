@@ -116,6 +116,7 @@ fn event(i: usize, ms: f64) -> Event {
             after_kb: 6 << 10,
             total_kb: Some(64 << 10),
         }),
+        old_generation: None,
         evacuation_failure: None,
     }
 }

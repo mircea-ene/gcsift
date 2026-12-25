@@ -85,6 +85,7 @@ impl CollectorParser for G1Parser {
             cause: rule.cause,
             duration_ms,
             heap: rule.heap,
+            old_generation: None,
             evacuation_failure: if exhausted {
                 Some(EvacuationFailure::Space)
             } else {

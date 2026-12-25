@@ -303,6 +303,23 @@ fn control_characters_from_the_input_do_not_reach_the_terminal() {
 #[test]
 fn json_has_the_agreed_shape() {
     let json = json_of(FULL);
+    let pause = json["summary"]["longest"][0].as_object().unwrap();
+    let mut fields: Vec<_> = pause.keys().map(String::as_str).collect();
+    fields.sort_unstable();
+    assert_eq!(
+        fields,
+        [
+            "cause",
+            "duration_ms",
+            "evacuation_failure",
+            "gc_id",
+            "heap",
+            "kind",
+            "name",
+            "run",
+            "time",
+        ]
+    );
     assert_eq!(json["schema"], 1);
     let summary = &json["summary"];
     assert_eq!(summary["collector"], "g1");

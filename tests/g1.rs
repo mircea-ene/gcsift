@@ -514,7 +514,14 @@ fn fixtures_match_independent_count() {
             failures,
             "{name}"
         );
-        assert!(failures > 0 || !name.contains("stress"), "{name}");
+        // Counted in the files with grep.
+        let known = match name {
+            "g1.log" | "g1_basic.log" => 0,
+            "g1_stress.log" | "g1_jdk25.log" => 2,
+            "g1_stress_jdk25.log" => 10,
+            _ => panic!("count the evacuation failures of {name}"),
+        };
+        assert_eq!(failures, known, "{name}");
         assert_eq!((log.runs, log.unrecognized), (1, 0), "{name}");
         assert_eq!(
             log.safepoints.len(),

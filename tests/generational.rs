@@ -49,7 +49,7 @@ fn passes_max_pause(log: &Log) -> bool {
 fn parses_pauses_of_both_collectors() {
     let pauses = "\
 [0.100s][info][gc] GC(0) Pause Young (Allocation Failure) 40M->20M(123M) 0.5ms
-[0.200s][info][gc] GC(1) Pause Full (Ergonomics) 85M->59M(120M) 4.430ms
+[0.200s][info][gc] GC(1) Pause Full (Allocation Failure) 85M->59M(120M) 4.430ms
 [0.300s][info][gc] GC(2) Pause Young (GCLocker Initiated GC) 9210M->7586M(12157M) 34.814ms
 [0.400s][info][gc] GC(3) Pause Full (System.gc()) 85M->59M(120M) 4.430ms
 [0.500s][info][gc] GC(4) Pause Full 85M->59M(120M) 4.430ms
@@ -61,7 +61,7 @@ fn parses_pauses_of_both_collectors() {
         let causes: Vec<_> = log.events.iter().map(|e| e.cause.as_deref()).collect();
         let expected = [
             Some("Allocation Failure"),
-            Some("Ergonomics"),
+            Some("Allocation Failure"),
             Some("GCLocker Initiated GC"),
             Some("System.gc()"),
             None,
@@ -189,6 +189,23 @@ fn a_full_gc_nested_in_a_young_gc_is_one_pause() {
 }
 
 #[test]
+fn a_young_gc_can_free_memory_before_the_full_gc_nested_in_it() {
+    let pair = |n: u32| {
+        let (at, young, full, before) = (n * 10 + 5, n * 2, n * 2 + 1, n + 33);
+        format!(
+            "[{at}.020s][info][gc] GC({full}) {FULL} 25M->13M(34M) 15.000ms\n\
+             [{at}.020s][info][gc] GC({young}) {YOUNG} {before}M->13M(34M) 19.200ms\n"
+        )
+    };
+    let log = log(&format!("{SERIAL}{}", (0..5).map(pair).collect::<String>()));
+    let expected: Vec<_> = (0..5).map(|n| (n * 2 + 1, Kind::Full, 19.2)).collect();
+    assert_eq!(events(&log), expected);
+    assert_eq!((log.runs, log.mixed, log.times_unclear), (1, false, false));
+    let heap = log.events[0].heap.unwrap();
+    assert_eq!((heap.before_kb, heap.after_kb), (33 << 10, 13 << 10));
+}
+
+#[test]
 fn restarted_jvms_with_nested_pauses_are_not_a_mix() {
     let run: String = (0..4)
         .map(|n| nested(n + 1, n * 2, false, &uptime))
@@ -267,6 +284,8 @@ fn pauses_that_only_resemble_a_nested_pair_all_count() {
         ("other id", young("1.000", 7, "61M->6M(61M) 10.878")),
         ("shorter", young("1.000", 8, "61M->6M(61M) 10.748")),
         ("other heap", young("1.000", 8, "61M->7M(61M) 10.878")),
+        ("smaller before", young("1.000", 8, "60M->6M(61M) 10.878")),
+        ("other size", young("1.000", 8, "61M->6M(62M) 10.878")),
         ("much later", young("1.900", 8, "61M->6M(61M) 10.878")),
     ] {
         let log = log(&format!("{SERIAL}{full}{second}"));
@@ -304,6 +323,59 @@ fn a_jvm_killed_in_a_nested_pause_has_one_unfinished_pause() {
         let found: Vec<_> = log.unfinished.iter().map(|u| (u.run, u.count)).collect();
         assert_eq!(found, [(1, 1)], "{}", &whole[message..cut]);
     }
+}
+
+#[test]
+fn a_killed_jvm_is_not_hidden_by_a_full_gc_that_ends_late() {
+    let killed = format!("[5.000s][info][gc,start] GC(4) {YOUNG}\n");
+    let others = format!(
+        "[5.100s][info][gc,start] GC(5) {FULL}\n\
+         [5.200s][info][gc,start] GC(9) {YOUNG}\n\
+         [5.300s][info][gc] GC(5) {FULL} 9M->1M(20M) 200.000ms\n\
+         [5.400s][info][gc] GC(9) {YOUNG} 9M->1M(20M) 200.000ms\n"
+    );
+    let whole = log(&format!("{SERIAL}{others}"));
+    assert_eq!(unfinished(&whole), []);
+    let log = log(&format!("{SERIAL}{killed}{others}"));
+    assert_eq!(unfinished(&log), [(1, 1, "Pause Young")]);
+    assert!(!passes_max_pause(&log));
+}
+
+#[test]
+fn a_file_of_another_collector_without_a_banner_is_rejected() {
+    let young = "[1.000s][info][gc] GC(0) Pause Young (Allocation Failure) 30M->20M(99M) 1.000ms\n";
+    let g1 = "[info][gc] GC(1) Pause Full (G1 Compaction Pause) 30M->20M(99M) 1.000ms";
+    let basic = "[info][gc] GC(1) Pause Full (Ergonomics) 30M->20M(99M) 1.000ms";
+    let parallel = "[info][gc,heap] GC(1) PSYoungGen: 10K->0K(20K)";
+    let serial = "[info][gc,heap] GC(1) Tenured: 10K->0K(20K)";
+    let banner = |name: &str| format!("[0.005s][info][gc] Using {name}\n");
+    for (first, second) in [
+        ("Serial", parallel),
+        ("Serial", basic),
+        ("Serial", g1),
+        ("Parallel", serial),
+        ("Parallel", g1),
+        ("G1", parallel),
+        ("G1", basic),
+        ("G1", serial),
+    ] {
+        let text = format!("{}{young}[1.500s]{second}\n", banner(first));
+        let result = parse(text.as_bytes());
+        assert!(
+            matches!(result, Err(Error::UnsupportedCollector(_))),
+            "{first}, {second}: {result:?}"
+        );
+        // An application can quote such a line.
+        let quoted = second.replace("[gc", "[app");
+        let text = format!("{}{young}[1.500s]{quoted}\n", banner(first));
+        assert!(parse(text.as_bytes()).is_ok(), "{first}, {quoted}");
+    }
+}
+
+#[test]
+fn a_cause_that_only_parallel_has_gives_it_away() {
+    let log = log("[7.0s][info][gc] GC(8) Pause Full (Ergonomics) 84M->59M(128M) 1.912ms\n");
+    assert_eq!(log.collector, Collector::Parallel);
 }
 
 #[test]

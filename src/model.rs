@@ -55,6 +55,15 @@ pub struct Heap {
     pub total_kb: Option<u64>,
 }
 
+/// The old generation after a pause of Parallel or Serial.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct OldGeneration {
+    pub after_kb: u64,
+    pub capacity_kb: u64,
+    /// The size of the whole heap with both survivor spaces. `Heap::total_kb` has only one.
+    pub committed_kb: u64,
+}
+
 /// Why some objects stayed where they were in an evacuation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -80,6 +89,10 @@ pub struct Event {
     pub cause: Option<String>,
     pub duration_ms: f64,
     pub heap: Option<Heap>,
+    /// `None` if the log does not have it, as with `-Xlog:gc`, and for other collectors. Only
+    /// findings use it, so it is not part of the JSON report.
+    #[serde(skip)]
+    pub old_generation: Option<OldGeneration>,
     pub evacuation_failure: Option<EvacuationFailure>,
 }
 

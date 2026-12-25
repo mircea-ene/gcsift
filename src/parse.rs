@@ -319,13 +319,15 @@ impl Reader {
         ended: Option<&EndedPause>,
     ) -> Result<bool, Error> {
         let is_open_around = ended.is_some_and(|p| p.is_late);
-        if self.collector.is_none() {
-            let Some(found) = collector::from_event(l) else {
-                return Ok(l.gc_id.is_some()
-                    && collector::looks_timed(l.msg)
-                    && self.hold(raw, l, is_open_around));
-            };
+        // Application output can quote a GC line. If the collector is known already, this finds
+        // files of another JVM that lost their first lines.
+        let is_jvms = l.has_gc_tag() || (l.tags.is_none() && self.run.tagged != Some(true));
+        if let Some(found) = collector::from_event(l).filter(|_| is_jvms) {
             self.found_collector(found)?;
+        } else if self.collector.is_none() {
+            return Ok(l.gc_id.is_some()
+                && collector::looks_timed(l.msg)
+                && self.hold(raw, l, is_open_around));
         }
         let known = self.log.events.len();
         let is_nested = self.event_line(l, is_open_around)?;
@@ -419,27 +421,26 @@ impl Reader {
         (collector::nests_full_gcs(self.collector) && last.name == "Pause Young").then_some(last)
     }
 
-    /// Takes the open pause. The one around it, if any, was the same stop, so that is forgotten.
-    fn take_open_pause(&mut self) -> Option<OpenPause> {
-        let pause = self.open_pause.take()?;
-        let is_nested = pause.name == "Pause Full"
-            && self.outer_pause().is_some_and(|outer| {
-                outer.run == pause.run && outer.gc_id.checked_add(1) == Some(pause.gc_id)
-            });
-        if is_nested {
-            self.abandoned.pop_back();
-        }
-        Some(pause)
+    /// Whether `inner`, which started next, can be nested in `outer`, so that both are one stop.
+    fn is_around(&self, outer: &OpenPause, inner: Option<&OpenPause>) -> bool {
+        collector::nests_full_gcs(self.collector)
+            && outer.name == "Pause Young"
+            && inner.is_some_and(|inner| {
+                inner.name == "Pause Full"
+                    && outer.run == inner.run
+                    && outer.gc_id.checked_add(1) == Some(inner.gc_id)
+            })
     }
 
     /// Gives up waiting for the end of the open pause, if there is one. It may still come.
     fn abandon_open_pause(&mut self) {
-        let Some(pause) = self.take_open_pause() else {
+        let Some(pause) = self.open_pause.take() else {
             return;
         };
         self.abandoned.push_back(pause);
         if self.abandoned.len() > MAX_ABANDONED
             && let Some(oldest) = self.abandoned.pop_front()
+            && !self.is_around(&oldest, self.abandoned.front())
         {
             self.record_unfinished(&oldest, false);
         }
@@ -463,12 +464,13 @@ impl Reader {
 
     /// Records all pauses that are still waiting for their end, at the end of the input.
     fn record_waiting_pauses(&mut self) {
-        let open = self.take_open_pause();
-        for pause in std::mem::take(&mut self.abandoned) {
-            self.record_unfinished(&pause, false);
-        }
-        if let Some(pause) = open {
-            self.record_unfinished(&pause, true);
+        let is_last_open = self.open_pause.is_some();
+        let mut waiting = std::mem::take(&mut self.abandoned);
+        waiting.extend(self.open_pause.take());
+        while let Some(pause) = waiting.pop_front() {
+            if !self.is_around(&pause, waiting.front()) {
+                self.record_unfinished(&pause, is_last_open && waiting.is_empty());
+            }
         }
     }
 

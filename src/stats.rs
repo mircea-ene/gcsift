@@ -240,6 +240,7 @@ mod tests {
             cause: None,
             duration_ms,
             heap: None,
+            old_generation: None,
             evacuation_failure: None,
         }
     }

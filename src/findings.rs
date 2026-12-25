@@ -5,6 +5,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::model::{Collector, EvacuationFailure, Event, Kind, Log};
+use crate::room::{Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down, size, span};
 
@@ -32,19 +33,35 @@ pub struct Finding {
 
 /// The findings for a log and its summary, most severe first.
 pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
-    let mut found = full_gcs(log, s);
+    // Either says that live data takes too much room; the old generation is only a part.
+    let after_full_gc = heap_after_full_gc(log).or_else(|| old_generation_after_full_gc(log));
+    let throughput = throughput(log, s);
+    let known = Known {
+        is_nearly_full: after_full_gc.is_some(),
+        is_slow: throughput.is_some(),
+    };
+    let mut found = full_gcs(log, s, known);
     let others = [
-        heap_after_full_gc(log),
+        after_full_gc,
         lack_of_space(log),
         pinned_regions(log),
         humongous_allocations(log),
-        throughput(log, s),
+        throughput,
         time_to_safepoint(log),
         unrecognized(s),
     ];
     found.extend(others.into_iter().flatten());
     found.sort_by_key(|f| f.severity);
     found
+}
+
+/// What other findings say already.
+#[derive(Clone, Copy)]
+struct Known {
+    /// That live data nearly fills the heap or the old generation.
+    is_nearly_full: bool,
+    /// That throughput is low.
+    is_slow: bool,
 }
 
 /// What made the JVM collect, as far as the advice differs.
@@ -76,9 +93,9 @@ impl Reason {
     }
 }
 
-/// One finding for each reason.
-fn full_gcs(log: &Log, s: &Summary) -> Vec<Finding> {
-    [
+/// One finding for each reason, or two if some came while the heap could still grow.
+fn full_gcs(log: &Log, s: &Summary, known: Known) -> Vec<Finding> {
+    let mut found: Vec<Finding> = [
         Reason::Heap,
         Reason::Metaspace,
         Reason::SystemGc,
@@ -86,13 +103,38 @@ fn full_gcs(log: &Log, s: &Summary) -> Vec<Finding> {
         Reason::Timer,
     ]
     .into_iter()
+    .filter(|&reason| reason != Reason::Heap || !has_ordinary_full_gcs(log.collector))
     .filter_map(|reason| {
         let events: Vec<&Event> = full_pauses(log)
             .filter(|e| Reason::of(e) == reason)
             .collect();
         (!events.is_empty()).then(|| full_gcs_for(reason, &events, log, s))
     })
-    .collect()
+    .collect();
+    if has_ordinary_full_gcs(log.collector) {
+        found.extend(ordinary_full_gcs(log, s, known));
+    }
+    found
+}
+
+/// The full GCs of Parallel and Serial for lack of room in the old generation.
+fn ordinary_full_gcs(log: &Log, s: &Summary, known: Known) -> Vec<Finding> {
+    let mut small = Vec::new();
+    let mut others = Vec::new();
+    for (event, heap) in log.events.iter().zip(small_heaps(log)) {
+        if event.kind == Kind::Full && Reason::of(event) == Reason::Heap {
+            match heap {
+                Some(heap) => small.push((event, heap)),
+                None => others.push(event),
+            }
+        }
+    }
+    let of_others = || old_collections(&others, log, s, known);
+    let found = [
+        (!small.is_empty()).then(|| collections_of_small_heaps(&small, log, s)),
+        (!others.is_empty()).then(of_others),
+    ];
+    found.into_iter().flatten().collect()
 }
 
 fn full_pauses(log: &Log) -> impl Iterator<Item = &Event> {
@@ -113,9 +155,6 @@ fn full_gcs_for(reason: Reason, events: &[&Event], log: &Log, s: &Summary) -> Fi
         evidence.push_str(&format!(" {}", causes(events)));
     }
     let (severity, title, advice) = match reason {
-        Reason::Heap if has_ordinary_full_gcs(log.collector) => {
-            return old_collections(events, evidence, log, s);
-        }
         Reason::Heap => (
             Severity::Critical,
             format!("{number} stopped the application"),
@@ -127,7 +166,7 @@ fn full_gcs_for(reason: Reason, events: &[&Event], log: &Log, s: &Summary) -> Fi
                 _ => "Raise -Xmx, or reduce how much the application keeps in memory.",
             },
         ),
-        Reason::Metaspace => return metaspace_gcs(events, evidence, log),
+        Reason::Metaspace => return metaspace_gcs(events, evidence, log, s),
         Reason::SystemGc => (
             Severity::Info,
             format!("{number} requested by System.gc()"),
@@ -182,7 +221,7 @@ fn longest_ms(events: &[&Event]) -> f64 {
     events.iter().map(|e| e.duration_ms).fold(0.0, f64::max)
 }
 
-fn metaspace_gcs(events: &[&Event], mut evidence: String, log: &Log) -> Finding {
+fn metaspace_gcs(events: &[&Event], mut evidence: String, log: &Log, s: &Summary) -> Finding {
     /// Without a limit, a full GC comes each time metaspace has grown by two thirds from 21 MB,
     /// so an application that only starts would have about 800 MB of classes at this number.
     const MANY: usize = 8;
@@ -195,33 +234,39 @@ fn metaspace_gcs(events: &[&Event], mut evidence: String, log: &Log) -> Finding 
     let is_last_resort = events
         .iter()
         .any(|e| e.cause.as_deref() == Some(METASPACE_LAST_RESORT));
+    let mut severity = Severity::Info;
     // The other collectors grow metaspace without a full GC until they reach the limit.
-    let is_limit = is_last_resort || !has_ordinary_full_gcs(log.collector);
-    let (severity, advice) = if is_limit {
+    let is_ordinary = has_ordinary_full_gcs(log.collector);
+    if is_ordinary {
+        let cost = Cost::of(events, log, s);
+        evidence.push_str(&cost.evidence);
+        severity = match cost.level {
+            Level::Stalled => Severity::Critical,
+            Level::Often | Level::Long => Severity::Warning,
+            Level::Ordinary => Severity::Info,
+        };
+    }
+    let advice = if is_last_resort || !is_ordinary {
         evidence.push_str(
             " The metaspace limit was reached, so OutOfMemoryError: Metaspace may follow.",
         );
-        (
-            if is_last_resort || most > 1 {
-                Severity::Critical
-            } else {
-                Severity::Warning
-            },
-            "Raise -XX:MaxMetaspaceSize, or -XX:CompressedClassSpaceSize if the class space is \
-             what is full. If metaspace keeps growing, look for a class loader leak.",
-        )
+        severity = if is_last_resort || most > 1 {
+            Severity::Critical
+        } else {
+            Severity::Warning
+        };
+        "Raise -XX:MaxMetaspaceSize, or -XX:CompressedClassSpaceSize if the class space is \
+         what is full. If metaspace keeps growing, look for a class loader leak."
     } else if most >= MANY && !log.mixed {
-        (
-            Severity::Warning,
-            "Look for code that keeps loading classes, such as generated proxies or scripts, or \
-             for a class loader leak. If it is only a big start, raise -XX:MetaspaceSize.",
-        )
+        severity = severity.min(Severity::Warning);
+        "Look for code that keeps loading classes, such as generated proxies or scripts, or \
+         for a class loader leak. If it is only a big start, raise -XX:MetaspaceSize."
+    } else if severity < Severity::Info {
+        "Raise -XX:MetaspaceSize above what the application needs, and -XX:MaxMetaspaceSize if \
+         it is set. If metaspace keeps growing, look for a class loader leak."
     } else {
-        (
-            Severity::Info,
-            "A few during startup are normal. To avoid them, raise -XX:MetaspaceSize, and \
-             -XX:MaxMetaspaceSize if it is set. If they go on, look for a class loader leak.",
-        )
+        "A few during startup are normal. To avoid them, raise -XX:MetaspaceSize, and \
+         -XX:MaxMetaspaceSize if it is set. If they go on, look for a class loader leak."
     };
     Finding {
         severity,
@@ -231,66 +276,184 @@ fn metaspace_gcs(events: &[&Event], mut evidence: String, log: &Log) -> Finding 
     }
 }
 
-/// Full GCs of Parallel and Serial for lack of room in the old generation. They are ordinary, so
-/// what counts is how much time they take from the application.
-fn old_collections(events: &[&Event], mut evidence: String, log: &Log, s: &Summary) -> Finding {
-    const MAX_ORDINARY_PCT: f64 = 100.0 - MIN_THROUGHPUT_PCT;
-    const MAX_TOLERABLE_PCT: f64 = 25.0;
-    const MAX_ORDINARY_MS: f64 = 1000.0;
+/// How much time full GCs of Parallel or Serial take from the application.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Level {
+    /// The application hardly runs.
+    Stalled,
+    Often,
+    /// Rare, but one is long.
+    Long,
+    Ordinary,
+}
 
-    let number = count(events.len(), "full GC");
-    // Without a throughput, the run time says nothing.
-    let run_time_s = s.wall_s.filter(|_| s.throughput_pct.is_some());
-    let share = run_time_s.map(|run_time_s| total_ms(events) / 10.0 / run_time_s);
-    if let Some(share) = share {
-        evidence.push_str(&if share < 0.1 {
-            " That is less than 0.1% of run time.".to_string()
+struct Cost {
+    level: Level,
+    /// The numbers behind it, to add to other evidence.
+    evidence: String,
+}
+
+impl Cost {
+    /// They are ordinary for these collectors, so what counts is their time.
+    fn of(events: &[&Event], log: &Log, s: &Summary) -> Self {
+        const MAX_ORDINARY_PCT: f64 = 100.0 - MIN_THROUGHPUT_PCT;
+        const MAX_TOLERABLE_PCT: f64 = 25.0;
+        const MAX_ORDINARY_MS: f64 = 1000.0;
+        /// The share of a shorter time says little about how the application runs.
+        const MIN_RUN_TIME_S: f64 = 1.0;
+
+        let mut evidence = String::new();
+        // Without a throughput, the run time says nothing.
+        let run_time_s = s.wall_s.filter(|_| s.throughput_pct.is_some());
+        let share = run_time_s.map(|run_time_s| total_ms(events) / 10.0 / run_time_s);
+        if let Some(share) = share {
+            evidence.push_str(&if share < 0.1 {
+                " That is less than 0.1% of run time.".to_string()
+            } else {
+                format!(" That is {share:.1}% of run time.")
+            });
+        }
+        let pile_up = if log.mixed {
+            None
         } else {
-            format!(" That is {share:.1}% of run time.")
+            worst_pile_up(events)
+        };
+        if let Some(share) = pile_up {
+            evidence.push_str(&format!(
+                " At worst, {PILE_UP} in a row took {share:.1}% of the time they came in."
+            ));
+        }
+        let is_over = |limit: f64| share.is_some_and(|share| share > limit + 1e-9);
+        let is_enough_to_judge =
+            events.len() >= PILE_UP && run_time_s.is_some_and(|s| s >= MIN_RUN_TIME_S);
+        let level = if pile_up.is_some() || (is_enough_to_judge && is_over(MAX_TOLERABLE_PCT)) {
+            Level::Stalled
+        } else if is_over(MAX_ORDINARY_PCT) {
+            Level::Often
+        } else if longest_ms(events) >= MAX_ORDINARY_MS {
+            Level::Long
+        } else {
+            Level::Ordinary
+        };
+        Cost { level, evidence }
+    }
+}
+
+/// Full GCs that came because the heap had not grown yet.
+fn collections_of_small_heaps(small: &[(&Event, SmallHeap)], log: &Log, s: &Summary) -> Finding {
+    let events: Vec<&Event> = small.iter().map(|&(event, _)| event).collect();
+    let cost = Cost::of(&events, log, s);
+    let mut evidence = format!("{} {}{}", length(&events), causes(&events), cost.evidence);
+    if let Some((_, heap)) = small.iter().max_by_key(|(_, heap)| heap.kb) {
+        let at_most = if small.len() == 1 { "" } else { "at most " };
+        evidence.push_str(&match heap.limit {
+            Limit::Maximum(kb) => format!(
+                " The heap had {at_most}{} of its maximum of {} then.",
+                size(heap.kb),
+                size(kb)
+            ),
+            Limit::Seen(kb) => format!(
+                " The heap had {at_most}{} then, and {} at another time.",
+                size(heap.kb),
+                size(kb)
+            ),
         });
     }
-    let pile_up = if log.mixed {
-        None
+    let (severity, advice) = if cost.level == Level::Ordinary {
+        (
+            Severity::Info,
+            "This is normal while a heap grows. To avoid it, raise -Xms, up to the value of -Xmx.",
+        )
     } else {
-        worst_pile_up(events)
+        (
+            Severity::Warning,
+            "Start with a larger heap: raise -Xms, up to the value of -Xmx. More -Xmx alone does \
+             not help here.",
+        )
     };
-    if let Some(share) = pile_up {
+    Finding {
+        severity,
+        title: format!(
+            "{} while the heap could still grow",
+            count(events.len(), "full GC")
+        ),
+        evidence,
+        advice: advice.to_string(),
+    }
+}
+
+/// Full GCs for lack of room in the old generation of a heap that had its size.
+fn old_collections(events: &[&Event], log: &Log, s: &Summary, known: Known) -> Finding {
+    let is_one = events.len() == 1;
+    let number = count(events.len(), "full GC");
+    let cost = Cost::of(events, log, s);
+    let mut evidence = format!("{} {}{}", length(events), causes(events), cost.evidence);
+    let row = longest_row(events, log);
+    if row >= PILE_UP {
         evidence.push_str(&format!(
-            " At worst, {PILE_UP} in a row took {share:.1}% of the time they came in."
+            " Up to {row} came in a row, with no young GC in between that freed memory."
         ));
     }
-    let is_over = |limit: f64| share.is_some_and(|share| share > limit + 1e-9);
     let collections = log.events.iter().filter(|e| is_collection(e)).count();
-    let is_often =
-        is_over(MAX_ORDINARY_PCT) || (share.is_none() && events.len() * 2 >= collections);
-    let (severity, title, advice) = if pile_up.is_some() || is_over(MAX_TOLERABLE_PCT) {
+    let are_most = s.throughput_pct.is_none() && !is_one && events.len() * 2 >= collections;
+    let (severity, title, advice) = if cost.level == Level::Stalled {
         (
             Severity::Critical,
             format!("{number} left the application little time to run"),
             "The heap is too small for what the application keeps in memory. Raise -Xmx, or look \
              for a leak in a heap dump.",
         )
-    } else if is_often {
+    } else if cost.level == Level::Often {
         (
             Severity::Warning,
             format!("{number} cost the application much time"),
-            "Raise -Xmx so that they come less often, or reduce how much the application keeps \
-             in memory.",
+            if is_one {
+                "Raise -Xmx, or reduce how much the application keeps in memory."
+            } else {
+                "Raise -Xmx so that they come less often, or reduce how much the application \
+                 keeps in memory."
+            },
         )
-    } else if longest_ms(events) >= MAX_ORDINARY_MS {
+    } else if (row >= PILE_UP || are_most) && !known.is_nearly_full {
         (
             Severity::Warning,
-            format!("{number}, the longest {}", millis(longest_ms(events))),
-            "Their length depends on how much the application keeps in memory. Raise -Xmx so that \
-             they come less often. To avoid such pauses, use a collector that works while the \
-             application runs.",
+            format!("{number} in {}", count(collections, "collection")),
+            "The old generation is probably full, or gets objects too large for the young one. \
+             Raise -Xmx, or look for a leak in a heap dump.",
+        )
+    } else if cost.level == Level::Long {
+        let longest = millis(longest_ms(events));
+        (
+            Severity::Warning,
+            if is_one {
+                format!("{number} took {longest}")
+            } else {
+                format!("{number}, the longest {longest}")
+            },
+            if is_one {
+                "Its length depends on how much the application keeps in memory. A larger -Xmx \
+                 only puts off the next one. To avoid such pauses, use a collector that works \
+                 while the application runs."
+            } else {
+                "Their length depends on how much the application keeps in memory. Raise -Xmx so \
+                 that they come less often. To avoid such pauses, use a collector that works \
+                 while the application runs."
+            },
         )
     } else {
         (
             Severity::Info,
             format!("{number} to clean the old generation"),
-            "This collector always cleans it that way. Nothing to do if these pauses are short \
-             enough.",
+            if known.is_nearly_full || known.is_slow {
+                "This collector always cleans it that way. See the other findings for what to \
+                 change."
+            } else if is_one {
+                "This collector always cleans it that way. Nothing to do if this pause is short \
+                 enough."
+            } else {
+                "This collector always cleans it that way. Nothing to do if these pauses are \
+                 short enough."
+            },
         )
     };
     Finding {
@@ -299,6 +462,30 @@ fn old_collections(events: &[&Event], mut evidence: String, log: &Log, s: &Summa
         evidence,
         advice: advice.to_string(),
     }
+}
+
+/// How many of these full GCs came one after the other in a run. Young GCs that freed nothing do
+/// not count: Serial tries one before a full GC.
+fn longest_row(full_gcs: &[&Event], log: &Log) -> usize {
+    if log.mixed {
+        return 0;
+    }
+    let mut full_gcs = full_gcs.iter().peekable();
+    let (mut row, mut longest, mut run) = (0, 0, 0);
+    for event in log.events.iter().filter(|e| is_collection(e)) {
+        if event.run != run {
+            (row, run) = (0, event.run);
+        }
+        if full_gcs.next_if(|e| std::ptr::eq(**e, event)).is_some() {
+            row += 1;
+            longest = longest.max(row);
+        } else if event.kind == Kind::Full
+            || event.heap.is_none_or(|heap| heap.after_kb < heap.before_kb)
+        {
+            row = 0;
+        }
+    }
+    longest
 }
 
 /// How many full GCs in a row make a pile-up, if they leave the application no time between.
@@ -347,6 +534,53 @@ fn causes(events: &[&Event]) -> String {
         n => format!(" and {n} more"),
     };
     format!("Causes: {}{rest}.", shown.join(", "))
+}
+
+/// The old generation is only part of the heap, so it can be full in a heap that is not. Then nearly
+/// every collection is a full GC.
+fn old_generation_after_full_gc(log: &Log) -> Option<Finding> {
+    /// From here on it has no room for what young GCs move there.
+    const NO_ROOM_PCT: f64 = 95.0;
+
+    let percent = |r: &OldRemainder| 100.0 * r.after_kb as f64 / r.limit_kb as f64;
+    let is_nearly_full = |r: &&OldRemainder| r.limit_kb > 0 && percent(r) > 80.0;
+    // One peak that is gone at the next full GC is no lasting state.
+    let runs: Vec<_> = old_generations(log)
+        .into_iter()
+        .filter(|left| {
+            let nearly_full = left.iter().filter(is_nearly_full).count();
+            nearly_full * 2 >= left.len() || left.last().as_ref().is_some_and(is_nearly_full)
+        })
+        .collect();
+    let left = || runs.iter().flatten();
+    let worst = left()
+        .filter(is_nearly_full)
+        .max_by(|a, b| percent(a).total_cmp(&percent(b)))?;
+    let place = if log.runs > 1 {
+        format!(" in run {}", worst.run)
+    } else {
+        String::new()
+    };
+    Some(Finding {
+        severity: if percent(worst) > NO_ROOM_PCT {
+            Severity::Critical
+        } else {
+            Severity::Warning
+        },
+        title: "The old generation stays nearly full after a full GC".to_string(),
+        evidence: format!(
+            "{} of {} left it over 80% full. At worst, {} of {} were still in use{place}, {:.1}% \
+             of the most it can have.",
+            left().filter(is_nearly_full).count(),
+            count(left().count(), "full GC"),
+            size(worst.after_kb),
+            size(worst.limit_kb),
+            percent(worst),
+        ),
+        advice: "Live data nearly fills this part of the heap, by default two thirds of it. Raise \
+                 -Xmx, or look for a leak in a heap dump."
+            .to_string(),
+    })
 }
 
 /// How full a full GC left the heap of its run.
@@ -517,6 +751,11 @@ fn throughput_advice(log: &Log) -> String {
                     -XX:G1HeapRegionSize, or allocate them in smaller pieces."
                 .to_string();
         }
+        MainReason::Other(Reason::Heap) if are_most_heaps_small(log) => {
+            return "Most of these pauses came while the heap could still grow. Raise -Xms, up to \
+                    the value of -Xmx."
+                .to_string();
+        }
         MainReason::Other(Reason::Heap) => {
             return "Raise the heap size with -Xmx, or reduce allocation in the application."
                 .to_string();
@@ -562,6 +801,22 @@ fn throughput_advice(log: &Log) -> String {
         "{cause} the main cause of these pauses{marking}, so more heap alone won't improve throughput \
          much. {action}"
     )
+}
+
+/// Whether most of the time for lack of room in the heap was before the heap had its size. Only for
+/// Parallel and Serial, whose full GCs are judged in the same way.
+fn are_most_heaps_small(log: &Log) -> bool {
+    if !has_ordinary_full_gcs(log.collector) {
+        return false;
+    }
+    let (mut small_ms, mut all_ms) = (0.0, 0.0);
+    for (event, heap) in log.events.iter().zip(small_heaps(log)) {
+        if Reason::of(event) == Reason::Heap {
+            all_ms += event.duration_ms;
+            small_ms += heap.map_or(0.0, |_| event.duration_ms);
+        }
+    }
+    small_ms * 2.0 > all_ms
 }
 
 /// What most of the pause time goes back to.

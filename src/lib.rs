@@ -7,6 +7,7 @@ pub mod line;
 pub mod model;
 pub mod parse;
 pub mod report;
+mod room;
 mod runs;
 pub mod stats;
 mod units;
