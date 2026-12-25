@@ -7,7 +7,7 @@ use std::path::PathBuf;
 use crate::collector::{self, CollectorParser};
 use crate::input::{self, RawLine, Warnings};
 use crate::line::{EPOCH_MIN_SECS, Line, parse_decimal, parse_line, records, strip_escapes};
-use crate::model::{Clock, Collector, Error, Log, Safepoint, Unfinished};
+use crate::model::{Clock, Collector, Error, EvacuationFailure, Log, Safepoint, Unfinished};
 use crate::runs::{FinishedRun, Run, Sequences, is_whole_pause_end};
 use crate::units::count;
 
@@ -93,8 +93,11 @@ struct Reader {
 
 struct OpenPause {
     run: u32,
+    /// The number of the file it started in.
+    file: usize,
     gc_id: u64,
     name: &'static str,
+    evacuation_failed: bool,
 }
 
 impl OpenPause {
@@ -227,6 +230,7 @@ impl Reader {
         {
             self.returns += 1;
         }
+        let mut evacuation_failed = false;
         // A start line that is cut before it says what starts.
         if is_partial
             && l.has_tag("start")
@@ -236,7 +240,7 @@ impl Reader {
             self.log.may_have_gc = true;
             self.start_pause(l.gc_id.unwrap_or(u64::MAX), UNNAMED_PAUSE, true);
         } else if let Some(gc_id) = l.gc_id {
-            self.track_pause(gc_id, l.msg, is_partial);
+            evacuation_failed = self.track_pause(gc_id, l.msg, is_partial);
         }
         if self.log.jdk.is_none() {
             self.log.jdk = parse_version(l.msg);
@@ -261,31 +265,49 @@ impl Reader {
             };
             self.found_collector(found)?;
         }
+        let known = self.log.events.len();
         self.event_line(l)?;
+        if evacuation_failed && let Some(event) = self.log.events.get_mut(known) {
+            event
+                .evacuation_failure
+                .get_or_insert(EvacuationFailure::Space);
+        }
         self.note_settled_events();
         Ok(())
     }
 
-    /// Follows pauses from their `gc,start` line to the line with their length.
-    fn track_pause(&mut self, gc_id: u64, msg: &str, is_partial: bool) {
+    /// Follows pauses from their `gc,start` line to the line with their length. Says whether this
+    /// is the end of one whose evacuation failed. The parser of a mixed log does not know: it is
+    /// replaced when another JVM's lines come between.
+    fn track_pause(&mut self, gc_id: u64, msg: &str, is_partial: bool) -> bool {
+        if collector::is_evacuation_failure(msg) {
+            let mut started = self.abandoned.iter_mut().chain(&mut self.open_pause).rev();
+            if let Some(pause) = started.find(|p| p.gc_id == gc_id && p.name != "Pause Full") {
+                pause.evacuation_failed = true;
+            }
+            return false;
+        }
         // A cut line may not even have the whole word.
         let is_pause =
             msg.starts_with("Pause") || (is_partial && !msg.is_empty() && "Pause".starts_with(msg));
         if !is_pause {
-            return;
+            return false;
         }
         let name = pause_name(msg);
         if !collector::looks_timed(msg) {
             self.start_pause(gc_id, name, is_partial);
         } else if self.open_pause.as_ref().is_some_and(|p| p.is(gc_id, name)) {
-            self.open_pause = None;
+            return self.open_pause.take().is_some_and(|p| p.evacuation_failed);
         } else if let Some(at) = self.abandoned.iter().rposition(|p| p.is(gc_id, name)) {
-            // A JVM stops for a pause, so only another JVM's lines can come between its two.
-            self.abandoned.remove(at);
-            self.log.mixed = true;
+            let pause = self.abandoned.remove(at);
+            // A JVM stops for a pause, so within a file only another JVM's lines can come between
+            // its two. Files in the wrong order can put any lines there.
+            self.log.mixed |= pause.as_ref().is_some_and(|p| p.file == self.files);
+            return pause.is_some_and(|p| p.evacuation_failed);
         } else {
             self.abandon_open_pause();
         }
+        false
     }
 
     fn start_pause(&mut self, gc_id: u64, name: &'static str, is_partial: bool) {
@@ -299,8 +321,10 @@ impl Reader {
             self.abandon_open_pause();
             self.open_pause = Some(OpenPause {
                 run: self.log.runs,
+                file: self.files,
                 gc_id,
                 name,
+                evacuation_failed: false,
             });
         }
     }

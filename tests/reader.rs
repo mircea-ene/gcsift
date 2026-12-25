@@ -1035,6 +1035,75 @@ fn lines_of_several_jvms_are_told_by_a_late_end() {
     assert_eq!(unfinished(&got), [(1, 2)]);
 }
 
+/// `GC(<id>)` start and end lines of a file without any clock.
+fn unclocked_pauses(ids: std::ops::RangeInclusive<u32>) -> String {
+    ids.map(|id| {
+        let pause = "Pause Young (Normal) (G1 Evacuation Pause)";
+        format!(
+            "[info][gc,start] GC({id}) {pause}\n[info][gc] GC({id}) {pause} 60M->6M(64M) 1.0ms\n"
+        )
+    })
+    .collect()
+}
+
+#[test]
+fn a_pause_split_over_files_in_the_wrong_order_is_not_a_mix() {
+    let split = unclocked_pauses(20..=20);
+    let (start, end) = split.split_once('\n').unwrap();
+    let oldest = format!("{}{start}\n", unclocked_pauses(10..=19));
+    let middle = format!("{end}{}", unclocked_pauses(21..=30));
+    let newest = unclocked_pauses(41..=50);
+    let got = parse_texts(&[
+        ("gc.log.0", &oldest),
+        ("gc.log", &newest),
+        ("gc.log.1", &middle),
+    ]);
+    assert!(!got.mixed);
+    // Its end came, so it is not unfinished.
+    assert_eq!((got.runs, unfinished(&got)), (2, vec![]));
+    let warns = |text: &str| got.warnings.iter().any(|w| w.contains(text));
+    assert!(warns("GC ids jump from 20 to 41"), "{:?}", got.warnings);
+    assert!(warns("files are out of order"), "{:?}", got.warnings);
+}
+
+#[test]
+fn a_mix_is_recognized_in_any_file_of_a_set() {
+    let [young_start, young_end] = pause_lines(7, 5, "Pause Young (Normal)");
+    let [full_start, full_end] = pause_lines(7, 9, "Pause Full (System.gc())");
+    let mix = [young_start.as_str(), &full_start, &full_end, &young_end].concat();
+    let clean = format!("{BANNER}{}", pauses(1.0, 3.0, 0..=2));
+    // The pause that is open at the end of the first file has the name and id of a mixed one.
+    let open = format!("{clean}{young_start}");
+    for first in [&clean, &open] {
+        assert!(parse_texts(&[("gc.log.0", first), ("gc.log", &mix)]).mixed);
+    }
+}
+
+#[test]
+fn evacuation_failures_of_mixed_jvms_are_all_counted() {
+    let exhausted = |id: u32| format!("[7.000s][info][gc] GC({id}) To-space exhausted\n");
+    let failures = |text: String| {
+        let events = log(&text).events;
+        let failed = events.iter().filter(|e| e.evacuation_failure.is_some());
+        failed.map(|e| e.gc_id.unwrap()).collect::<Vec<_>>()
+    };
+    let [start_5, end_5] = pause_lines(7, 5, "Pause Young (Normal)");
+    let [start_9, end_9] = pause_lines(7, 9, "Pause Young (Normal)");
+    let (failed_5, failed_9) = (exhausted(5), exhausted(9));
+    for lines in [
+        [&start_5, &failed_5, &start_9, &failed_9, &end_9, &end_5],
+        [&start_5, &start_9, &failed_5, &failed_9, &end_5, &end_9],
+        [&start_9, &failed_9, &start_5, &failed_5, &end_9, &end_5],
+    ] {
+        let mut ids = failures(format!("{BANNER}{}", lines.map(String::as_str).concat()));
+        ids.sort_unstable();
+        assert_eq!(ids, [5, 9], "{lines:?}");
+    }
+    // A JVM killed in such a pause leaves no failure to the next one's collection of that id.
+    let killed = format!("{BANNER}{start_5}{failed_5}");
+    assert!(failures(format!("{killed}{BANNER}{start_5}{end_5}")).is_empty());
+}
+
 #[test]
 fn warnings_of_one_kind_are_cut_short() {
     let killed = format!("{BANNER}{FULL_START}");

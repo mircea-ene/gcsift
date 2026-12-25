@@ -4,7 +4,7 @@ use super::{CollectorParser, looks_timed, split_group, split_heap, split_timed};
 use crate::line::Line;
 use crate::model::{EvacuationFailure, Event, Heap, Kind, Log};
 
-const TO_SPACE_EXHAUSTED: &str = "To-space exhausted";
+pub(super) const TO_SPACE_EXHAUSTED: &str = "To-space exhausted";
 
 const YOUNG_SUBTYPES: [&str; 4] = ["Normal", "Concurrent Start", "Prepare Mixed", "Mixed"];
 

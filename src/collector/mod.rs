@@ -41,6 +41,11 @@ pub(crate) fn from_event(l: &Line) -> Option<Collector> {
     g1::is_g1_only(l.msg).then_some(Collector::G1)
 }
 
+/// Whether this says, before the end of a pause, that its evacuation failed.
+pub(crate) fn is_evacuation_failure(msg: &str) -> bool {
+    msg == g1::TO_SPACE_EXHAUSTED
+}
+
 /// Whether this claims to be a completed pause or concurrent phase.
 pub(crate) fn looks_timed(msg: &str) -> bool {
     (msg.starts_with("Pause") || msg.starts_with("Concurrent")) && msg.ends_with("ms")
