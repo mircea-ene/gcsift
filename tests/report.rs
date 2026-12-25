@@ -211,6 +211,8 @@ fn different_maximum_heaps_are_all_shown() {
     for (runs, shown) in [
         (vec!["1G"], "1 GB"),
         (vec!["1G", "1G"], "1 GB"),
+        // Different sizes that read the same.
+        (vec!["1024M", "1025M"], "1 GB"),
         (
             vec!["8G", "1G", "2G"],
             "1 GB to 8 GB, depending on the JVM run",

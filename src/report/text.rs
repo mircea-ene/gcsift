@@ -210,14 +210,11 @@ fn summary(s: &Summary) -> Vec<(&'static str, String)> {
 fn max_heap(runs: &[Option<u64>]) -> Option<String> {
     let known = || runs.iter().flatten().copied();
     let (least, most) = (known().min()?, known().max()?);
+    let (least, most) = (size(least), size(most));
     let mut text = if least == most {
-        size(most)
+        most
     } else {
-        format!(
-            "{} to {}, depending on the JVM run",
-            size(least),
-            size(most)
-        )
+        format!("{least} to {most}, depending on the JVM run")
     };
     let missing = runs.len() - known().count();
     if missing > 0 {

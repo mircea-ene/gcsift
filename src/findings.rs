@@ -431,8 +431,18 @@ fn throughput_advice(log: &Log) -> String {
     } else {
         otherwise.to_string()
     };
+    // Their pauses log no cause, so the table of causes does not show whose they are.
+    let has_marking = log
+        .events
+        .iter()
+        .any(|e| e.name.contains("(Concurrent Start)") && MainReason::of(e) == main);
+    let marking = if has_marking && main == MainReason::Other(Reason::Metaspace) {
+        ", including the marking pauses it triggers"
+    } else {
+        ""
+    };
     format!(
-        "{cause} the main cause of these pauses, so more heap alone won't improve throughput \
+        "{cause} the main cause of these pauses{marking}, so more heap alone won't improve throughput \
          much. {action}"
     )
 }

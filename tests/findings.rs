@@ -424,7 +424,13 @@ fn throughput_advice_fits_the_main_cause() {
         ("Remark", 30),
         ("Cleanup", 5),
     ];
-    has(&throughput_advice(&cycle), &["Metaspace"]);
+    has(
+        &throughput_advice(&cycle),
+        &["Metaspace", "including the marking pauses it triggers"],
+    );
+    // Without a cycle there are no marking pauses to speak of.
+    let advice = throughput_advice(&[(young, 40), ("Full (Metadata GC Threshold)", 50)]);
+    assert!(!advice.contains("marking"), "{advice}");
 
     // The heap size matters less than the region size here.
     let humongous = "Young (Concurrent Start) (G1 Humongous Allocation)";
