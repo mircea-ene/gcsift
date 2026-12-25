@@ -338,6 +338,7 @@ fn runs_come_one_after_the_other() {
         }
         assert_eq!(chart.matches("class=\"divider\"").count(), 2);
         assert!(chart.contains("one after the other"), "{chart}");
+        assert!(chart.contains("uptime within its run"), "{chart}");
     }
     // A line of its own for each run.
     let heap = chart(&page, "heap");
@@ -495,4 +496,200 @@ fn the_maximum_heap_is_drawn_if_it_is_known_and_near() {
         unknown.contains("maximum heap is not in this log"),
         "{unknown}"
     );
+}
+
+/// JVM runs with a full GC every `length / 4` seconds, the last at `length`.
+fn runs_of(lengths: &[f64]) -> Log {
+    let mut events = Vec::new();
+    for (run, length) in lengths.iter().enumerate() {
+        for quarter in 1..=4 {
+            events.push(Event {
+                run: run as u32 + 1,
+                kind: Kind::Full,
+                time: Some(length * f64::from(quarter) / 4.0),
+                ..event(quarter as usize, 0.0)
+            });
+        }
+    }
+    let mut log = log_of(events);
+    log.wall_s = Some(lengths.iter().sum());
+    log
+}
+
+/// A run number over the chart of pauses.
+struct RunLabel {
+    run: usize,
+    text: String,
+    /// In percent.
+    x: f64,
+    /// The least width of the chart, in pixels, at which it is shown, and the one from which it is
+    /// not shown any more.
+    from: f64,
+    below: Option<f64>,
+}
+
+fn run_labels(page: &str) -> Vec<RunLabel> {
+    let labels = chart(page, "pauses")
+        .split("<text class=\"run from-")
+        .skip(1);
+    labels
+        .map(|label| {
+            let (widths, rest) = label.split_once("\" x=\"").unwrap();
+            let (x, rest) = rest.split_once('%').unwrap();
+            let text = rest.split_once('>').unwrap().1.split_once('<').unwrap().0;
+            let (from, below) = match widths.split_once(" below-") {
+                Some((from, below)) => (from, Some(below.parse().unwrap())),
+                None => (widths, None),
+            };
+            RunLabel {
+                run: text.trim_start_matches("Run ").parse().unwrap(),
+                text: text.to_string(),
+                x: x.parse().unwrap(),
+                from: from.parse().unwrap(),
+                below,
+            }
+        })
+        .collect()
+}
+
+const UNLABELLED: &str = ", except those too narrow for it";
+
+#[test]
+fn a_run_number_stands_only_over_its_own_run() {
+    let fifty: Vec<f64> = (0..50)
+        .map(|i| if i % 10 == 9 { 900.0 } else { 9.0 })
+        .collect();
+    for (lengths, labelled) in [
+        (vec![3600.0, 3.0, 7200.0], vec![1, 3]),
+        (vec![3600.0, 0.0, 7200.0], vec![1, 3]),
+        (vec![3.0, 3600.0, 3.0], vec![2]),
+        (fifty, vec![10, 20, 30, 40, 50]),
+        // Only numbers with one digit fit.
+        (vec![100.0; 50], (1..=9).collect()),
+        (vec![100.0; 60], vec![]),
+        (vec![100.0; 3], vec![1, 2, 3]),
+    ] {
+        let page = page_of(&runs_of(&lengths));
+        let labels = run_labels(&page);
+        let mut runs: Vec<usize> = labels.iter().map(|l| l.run).collect();
+        runs.dedup();
+        assert_eq!(runs, labelled, "{lengths:?}");
+        let total: f64 = lengths.iter().sum();
+        for RunLabel {
+            run, text, x, from, ..
+        } in labels
+        {
+            let before: f64 = lengths[..run - 1].iter().sum();
+            assert!((x - before * 100.0 / total).abs() < 0.01, "run {run}: {x}");
+            // The plot is less wide than the chart, and a letter takes about 6.5 pixels.
+            let room = lengths[run - 1] / total * (from - 92.0);
+            assert!(room >= 6.5 * text.len() as f64 + 6.0, "{text}: {room} px");
+        }
+        for id in ["pauses", "heap"] {
+            let says_so = chart(&page, id).contains(UNLABELLED);
+            assert_eq!(says_so, labelled.len() < lengths.len(), "{lengths:?}");
+        }
+    }
+}
+
+#[test]
+fn run_numbers_follow_the_width_of_the_chart() {
+    // Only the number at first, then the whole label.
+    let page = page_of(&runs_of(&[100.0; 8]));
+    let labels = run_labels(&page);
+    assert_eq!(labels.len(), 16);
+    for pair in labels.chunks(2) {
+        assert_eq!(pair[1].text, format!("Run {}", pair[0].text));
+        assert_eq!(pair[0].below, Some(pair[1].from));
+    }
+    let caption = caption(&page, "pauses");
+    assert!(
+        caption.ends_with(" JVM runs are numbered at the top."),
+        "{caption}"
+    );
+    // Where a wide screen shows all numbers and a narrow one does not, only that one says so.
+    let page = page_of(&runs_of(&[100.0; 20]));
+    // The first label of each run is the one for the narrowest chart.
+    let mut labels = run_labels(&page);
+    labels.dedup_by_key(|l| l.run);
+    assert_eq!(labels.len(), 20);
+    let widest = labels.iter().map(|l| l.from).fold(0.0, f64::max);
+    let note = format!("<span class=\"below-{widest}\">{UNLABELLED}");
+    assert!(chart(&page, "pauses").contains(&note), "{page}");
+}
+
+/// The text below a chart.
+#[track_caller]
+fn caption(page: &str, id: &str) -> String {
+    let notes = chart(page, id).split_once("<p class=\"notes\">").unwrap().1;
+    notes.strip_suffix("</p>").unwrap().to_string()
+}
+
+#[test]
+fn captions_of_a_plain_log_are_short() {
+    let page = page(&format!("{START}{FULL}"));
+    assert_eq!(
+        caption(&page, "pauses"),
+        "Horizontal axis: JVM uptime at the end of each pause."
+    );
+    assert_eq!(
+        caption(&page, "heap"),
+        "Horizontal axis: JVM uptime at the end of each collection."
+    );
+}
+
+#[test]
+fn captions_say_what_time_and_which_runs_are_not_shown() {
+    let mut log = log_of((0..20).map(|i| event(i, 1.0)).collect());
+    log.wall_s = Some(86_400.0);
+    let shown = "It covers 20.000 s of 1 d 0 h 0 min run time, because the rest has no GC events.";
+    for id in ["pauses", "heap"] {
+        let caption = caption(&page_of(&log), id);
+        assert!(caption.contains(shown), "{caption}");
+    }
+
+    let mut log = runs_of(&[100.0; 9]);
+    let caption_without = |log: &mut Log, runs: &[u32]| {
+        log.events.retain(|e| !runs.contains(&e.run));
+        caption(&page_of(log), "pauses")
+    };
+    assert!(!caption_without(&mut log, &[]).contains("not shown"));
+    let one = caption_without(&mut log, &[2]);
+    assert!(
+        one.contains("Run 2 has no GC events and is not shown."),
+        "{one}"
+    );
+    let two = caption_without(&mut log, &[9]);
+    assert!(
+        two.contains("Runs 2 and 9 have no GC events and are not shown."),
+        "{two}"
+    );
+    let many = caption_without(&mut log, &[1, 3, 4, 5, 6, 7]);
+    assert!(
+        many.contains("Runs 1, 2, 3 and 5 more have no GC events and are not shown."),
+        "{many}"
+    );
+    // The only run that is left is still named.
+    assert!(chart(&page_of(&log), "pauses").contains(", run 8,"));
+}
+
+#[test]
+fn the_heap_chart_uses_the_points_it_may_have() {
+    let page = page_of(&log_of((0..200_000).map(|i| event(i, 1.0)).collect()));
+    let shown = chart(&page, "heap").matches("<rect").count();
+    assert!((1500..=MAX_POINTS / 2).contains(&shown), "{shown}");
+}
+
+#[test]
+fn each_maximum_heap_has_its_size_where_it_fits() {
+    let mut log = runs_of(&[3600.0, 3.0, 7200.0]);
+    log.max_heap_kb = vec![Some(100 << 10), Some(110 << 10), Some(120 << 10)];
+    let page = page_of(&log);
+    let heap = chart(&page, "heap");
+    for (size, is_shown) in [("100 MB", true), ("110 MB", false), ("120 MB", true)] {
+        let count = heap
+            .matches(&format!("dx=\"-4\" dy=\"-6\">{size}<"))
+            .count();
+        assert_eq!(count, usize::from(is_shown), "{size} in {heap}");
+    }
 }

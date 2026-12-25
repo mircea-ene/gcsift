@@ -63,7 +63,13 @@ tbody th { font-weight: 400; color: var(--muted); }
 .scroll th, .scroll td { white-space: nowrap; }
 .scroll .text { min-width: 240px; white-space: normal; overflow-wrap: anywhere; }
 .number { text-align: right; }
-figure { margin: 0; }
+figure { margin: 0; container-type: inline-size; }
+/* What needs a wide chart, and what replaces it. The widths are those in chart.rs. */
+.from-340, .from-580, .from-720, .from-960 { display: none; }
+@container (min-width: 340px) { .from-340 { display: inline; } }
+@container (min-width: 580px) { .from-580 { display: inline; } .below-580 { display: none; } }
+@container (min-width: 720px) { .from-720 { display: inline; } .below-720 { display: none; } }
+@container (min-width: 960px) { .from-960 { display: inline; } .below-960 { display: none; } }
 figcaption, .notes, footer { font-size: 13px; color: var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: 4px 20px; margin: 6px 0 0; padding: 0; list-style: none; font-size: 13px; }
 .legend li { display: flex; align-items: center; gap: 7px; }

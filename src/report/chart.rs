@@ -9,7 +9,7 @@ use super::html::{escape_short, prose};
 use crate::line::format_utc;
 use crate::model::{Clock, Event, Kind, Log};
 use crate::stats::Summary;
-use crate::units::{millis, size};
+use crate::units::{millis, size, span};
 
 /// How many points one chart shows at most.
 const MAX_POINTS: usize = 4000;
@@ -27,9 +27,19 @@ const BOTTOM: f64 = TOP + HEIGHT;
 /// Width of the coordinate system of lines, which is stretched to the plot.
 const LINE_WIDTH: f64 = 10_000.0;
 
+/// Widths in pixels of a chart from which labels show, each with a width its plot has at least.
+/// The style sheet has `from-` and `below-` classes for the same widths.
+const WIDTHS: [(u32, f64); 4] = [(340, 248.0), (580, 488.0), (720, 628.0), (960, 868.0)];
+
 /// The horizontal axis, which the charts share.
 pub(super) struct Timeline {
+    /// Only runs with events.
     runs: BTreeMap<u32, Stretch>,
+    /// How many runs the log has.
+    all_runs: u32,
+    /// All runs together, in seconds.
+    wall_s: Option<f64>,
+    is_uptime: bool,
     total: f64,
     scale: Scale,
 }
@@ -89,7 +99,7 @@ impl Timeline {
             (_, true) => Scale::Uptime,
             (_, false) => Scale::Utc,
         };
-        let timeline = Self::of(runs, scale);
+        let timeline = Self::of(log, runs, scale);
         if timeline.total > 0.0 {
             timeline
         } else {
@@ -99,16 +109,33 @@ impl Timeline {
 
     fn by_number(log: &Log, why: &'static str) -> Self {
         let runs = stretches(log, |i, _| (i as f64 + 0.5, i as f64 + 1.5));
-        Self::of(runs, Scale::Number(why))
+        Self::of(log, runs, Scale::Number(why))
     }
 
-    fn of(mut runs: BTreeMap<u32, Stretch>, scale: Scale) -> Self {
+    fn of(log: &Log, mut runs: BTreeMap<u32, Stretch>, scale: Scale) -> Self {
         let mut total = 0.0;
         for run in runs.values_mut() {
             run.offset = total;
             total += run.end - run.start;
         }
-        Self { runs, total, scale }
+        Self {
+            runs,
+            all_runs: log.runs,
+            wall_s: log.wall_s,
+            is_uptime: log.clock == Some(Clock::Uptime),
+            total,
+            scale,
+        }
+    }
+
+    /// The part of the axis for a run, from 0 to 1.
+    fn section(&self, run: &Stretch) -> (f64, f64) {
+        let end = run.offset + run.end - run.start;
+        (run.offset / self.total, end / self.total)
+    }
+
+    fn has_dividers(&self) -> bool {
+        (2..=MAX_DIVIDERS).contains(&self.runs.len())
     }
 
     /// Where an event is, from 0 to 1.
@@ -160,24 +187,76 @@ impl Timeline {
             .collect()
     }
 
-    /// What the axis shows, as a sentence for readers.
-    fn explanation(&self) -> String {
+    /// What the axis shows and what it leaves out, as HTML. `noun` is what the chart shows.
+    fn explanation(&self, noun: &str) -> String {
         let mut text = match self.scale {
-            Scale::Uptime => "Horizontal axis: JVM uptime.".to_string(),
+            Scale::Uptime => format!("Horizontal axis: JVM uptime at the end of each {noun}."),
             Scale::Utc => format!(
-                "Horizontal axis: time in UTC, from {}.",
+                "Horizontal axis: time in UTC at the end of each {noun}. It begins at {}.",
                 format_utc(self.runs.values().next().map_or(0.0, |run| run.start))
             ),
-            Scale::Elapsed => "Horizontal axis: time in the log, with the JVM runs one after the \
-                               other. Time between runs is left out."
-                .to_string(),
+            Scale::Elapsed => format!(
+                "Horizontal axis: run time, with the JVM runs one after the other and no gaps \
+                 between them. Each {noun} is at its end, and its tooltip has the {}.",
+                if self.is_uptime {
+                    "uptime within its run"
+                } else {
+                    "time in UTC"
+                }
+            ),
             Scale::Number(why) => format!("Horizontal axis: event number, because {why}."),
         };
+        const TOO_NARROW: &str = ", except those too narrow for it";
+        /// Less than this share of the run time is not worth a sentence.
+        const LEAST_LEFT_OUT: f64 = 0.01;
+        if let Some(wall_s) = self.wall_s
+            && !matches!(self.scale, Scale::Number(_))
+            && wall_s - self.total > wall_s * LEAST_LEFT_OUT
+        {
+            let _ = write!(
+                text,
+                " It covers {} of {} run time, because the rest has no GC events.",
+                span(self.total),
+                span(wall_s)
+            );
+        }
+        text.push_str(&self.runs_without_events());
         if self.runs.len() > MAX_DIVIDERS {
             let runs = grouped(self.runs.len() as u64);
             let _ = write!(text, " The {runs} JVM runs are too many to mark.");
+        } else if self.has_dividers() {
+            let widths = self.runs.iter();
+            let widths =
+                widths.map(|(&run, stretch)| width_for(&run.to_string(), self.section(stretch)));
+            // `None` if a number never fits.
+            let all_fit = widths.collect::<Option<Vec<u32>>>();
+            let except = match all_fit.and_then(|widths| widths.into_iter().max()) {
+                Some(width) if width == WIDTHS[0].0 => String::new(),
+                Some(width) => format!("<span class=\"below-{width}\">{TOO_NARROW}</span>"),
+                None => TOO_NARROW.to_string(),
+            };
+            let _ = write!(text, " JVM runs are numbered at the top{except}.");
         }
         text
+    }
+
+    /// Names them in a sentence, if there are any.
+    fn runs_without_events(&self) -> String {
+        const NAMED: usize = 3;
+        let mut missing = (1..=self.all_runs).filter(|run| !self.runs.contains_key(run));
+        let named: Vec<String> = missing
+            .by_ref()
+            .take(NAMED)
+            .map(|r| r.to_string())
+            .collect();
+        let more = missing.count();
+        let list = match &named[..] {
+            [] => return String::new(),
+            [only] => return format!(" Run {only} has no GC events and is not shown."),
+            _ if more > 0 => format!("{} and {} more", named.join(", "), grouped(more as u64)),
+            [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        };
+        format!(" Runs {list} have no GC events and are not shown.")
     }
 
     fn draw_ticks(&self, out: &mut String) {
@@ -199,37 +278,37 @@ impl Timeline {
         }
     }
 
-    /// Lines between runs, and run numbers where there is room.
+    /// Lines between runs, and the number of each run where it fits over the run's own section.
     fn draw_dividers(&self, out: &mut String) {
-        if !(2..=MAX_DIVIDERS).contains(&self.runs.len()) {
+        if !self.has_dividers() {
             return;
         }
-        // Shares of the width that a label needs on a wide and on a narrow screen.
-        let (mut next_wide, mut next_narrow) = (0.0, 0.0);
-        for (n, (run, stretch)) in self.runs.iter().enumerate() {
-            let at = stretch.offset / self.total;
-            let x = percent(at);
+        for (n, (&run, stretch)) in self.runs.iter().enumerate() {
+            let x = percent(self.section(stretch).0);
             if n > 0 {
                 let _ = write!(
                     out,
                     "<line class=\"divider\" x1=\"{x}\" x2=\"{x}\" y1=\"4\" y2=\"{BOTTOM}\"/>"
                 );
             }
-            if at < next_wide {
-                continue;
-            }
-            next_wide = at + 0.08;
-            // At the end, the label would make a narrow page wider.
-            let class = if at < next_narrow || at > 0.95 {
-                "run wide"
-            } else {
-                next_narrow = at + 0.2;
-                "run"
+            let mut draw = |label: &str, class: String| {
+                let _ = write!(
+                    out,
+                    "<text class=\"run {class}\" x=\"{x}\" y=\"14\" dx=\"4\">{label}</text>"
+                );
             };
-            let _ = write!(
-                out,
-                "<text class=\"{class}\" x=\"{x}\" y=\"14\" dx=\"4\">Run {run}</text>"
-            );
+            let (number, label) = (run.to_string(), format!("Run {run}"));
+            let section = self.section(stretch);
+            match (width_for(&number, section), width_for(&label, section)) {
+                (Some(short), Some(long)) => {
+                    if short < long {
+                        draw(&number, format!("from-{short} below-{long}"));
+                    }
+                    draw(&label, format!("from-{long}"));
+                }
+                (Some(short), None) => draw(&number, format!("from-{short}")),
+                (None, _) => {}
+            }
         }
     }
 
@@ -240,7 +319,7 @@ impl Timeline {
             (Some(t), Some(Clock::UnixTime)) => format!("{} UTC", format_utc(t)),
             _ => format!("event {}", grouped(i as u64 + 1)),
         };
-        if self.runs.len() > 1 {
+        if self.all_runs > 1 {
             let _ = write!(text, ", run {}", e.run);
         }
         if let Some(id) = e.gc_id {
@@ -248,6 +327,17 @@ impl Timeline {
         }
         text
     }
+}
+
+/// The least width of the chart at which a label fits into a section of the axis, with some space
+/// around it.
+fn width_for(label: &str, (from, to): (f64, f64)) -> Option<u32> {
+    /// In pixels, more than most letters take.
+    const LETTER: f64 = 7.0;
+    let needed = label.len() as f64 * LETTER + 8.0;
+    let mut widths = WIDTHS.iter();
+    let enough = widths.find(|(_, plot)| (to - from) * plot >= needed)?;
+    Some(enough.0)
 }
 
 /// The least start and the greatest end in each run.
@@ -450,7 +540,7 @@ pub(super) fn pauses(log: &Log, s: &Summary, timeline: &Timeline) -> String {
     }
     out.push_str("</svg></div>");
 
-    let mut notes = timeline.explanation();
+    let mut notes = timeline.explanation("pause");
     if shown.len() < stats.count {
         let _ = write!(
             notes,
@@ -675,9 +765,9 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
             );
         }
     }
-    // One label can only name one size.
-    if let Some(kb) = near
-        && limits.iter().all(|l| l.2 == kb)
+    if let [(from, to, kb)] = limits[..]
+        && near.is_some()
+        && to - from > 0.999
     {
         let _ = write!(
             out,
@@ -685,10 +775,23 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
             y(kb as f64),
             size(kb)
         );
+    } else {
+        for &(from, to, kb) in limits.iter().filter(|l| is_near(l.2)) {
+            let label = size(kb);
+            if let Some(width) = width_for(&label, (from, to)) {
+                let _ = write!(
+                    out,
+                    "<text class=\"mark end from-{width}\" x=\"{}\" y=\"{:.1}\" dx=\"-4\" \
+                     dy=\"-6\">{label}</text>",
+                    percent(to),
+                    y(kb as f64)
+                );
+            }
+        }
     }
     out.push_str("</svg></div>");
 
-    let mut notes = timeline.explanation();
+    let mut notes = timeline.explanation("collection");
     if s.mixed {
         notes.push_str(" Points are not joined, because neighbors can come from different JVMs.");
     }
@@ -743,14 +846,13 @@ fn limits(log: &Log, timeline: &Timeline) -> Vec<(f64, f64, u64)> {
     }
     let runs = timeline.runs.iter().filter_map(|(&run, stretch)| {
         let kb = (*log.max_heap_kb.get(run as usize - 1)?)?;
-        let from = stretch.offset / timeline.total;
-        let to = (stretch.offset + stretch.end - stretch.start) / timeline.total;
+        let (from, to) = timeline.section(stretch);
         Some((from, to, kb))
     });
     let mut limits: Vec<(f64, f64, u64)> = Vec::new();
     for (from, to, kb) in runs {
         match limits.last_mut() {
-            Some(last) if last.2 == kb && last.1 == from => last.1 = to,
+            Some(last) if last.2 == kb && (from - last.1).abs() < 1e-9 => last.1 = to,
             _ => limits.push((from, to, kb)),
         }
     }
@@ -762,24 +864,28 @@ fn limits(log: &Log, timeline: &Timeline) -> Vec<(f64, f64, u64)> {
 fn pick_collections(all: &[Collection]) -> Vec<Collection> {
     /// Each collection is a point on two lines.
     const MOST: usize = MAX_POINTS / 2;
+    /// With this many slices, two collections of each always fit.
+    const FEWEST_SLICES: usize = MOST / 2;
     let mut shown = if all.len() <= MOST {
         all.to_vec()
     } else {
-        let mut slices = vec![[None; 2]; MOST / 2];
-        for (i, c) in all.iter().enumerate() {
-            let slice = &mut slices[slice_at(c.at, MOST / 2)];
-            keep_greater(&mut slice[0], i, c.before_kb as f64);
-            keep_greater(&mut slice[1], i, c.after_kb as f64);
+        let mut slices = FEWEST_SLICES * 8;
+        loop {
+            let mut greatest = vec![[None; 2]; slices];
+            for (i, c) in all.iter().enumerate() {
+                let slice = &mut greatest[slice_at(c.at, slices)];
+                keep_greater(&mut slice[0], i, c.before_kb as f64);
+                keep_greater(&mut slice[1], i, c.after_kb as f64);
+            }
+            let greatest = greatest.into_iter().flatten().flatten().map(|(i, _)| i);
+            let mut picked: Vec<usize> = greatest.collect();
+            picked.sort_unstable();
+            picked.dedup();
+            if picked.len() <= MOST || slices == FEWEST_SLICES {
+                break picked.into_iter().map(|i| all[i]).collect();
+            }
+            slices /= 2;
         }
-        let mut picked: Vec<usize> = slices
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|(i, _)| i)
-            .collect();
-        picked.sort_unstable();
-        picked.dedup();
-        picked.into_iter().map(|i| all[i]).collect()
     };
     shown.sort_by(|a, b| a.at.total_cmp(&b.at));
     shown
