@@ -939,3 +939,59 @@ fn a_log_states_the_clock_of_its_events() {
         assert_eq!(log.events.len(), 2);
     }
 }
+
+const FULL_START: &str = "[5.000s][info][gc,start] GC(3) Pause Full (G1 Compaction Pause)\n";
+
+fn unfinished(log: &Log) -> Vec<(u32, u64)> {
+    log.unfinished.iter().map(|u| (u.run, u.count)).collect()
+}
+
+#[test]
+fn a_jvm_killed_in_a_pause_and_restarted_has_one_unfinished_pause() {
+    let end = |at: u32, id: u32| {
+        format!("[{at}.000s][info][gc] GC({id}) Pause Young (Normal) 60M->6M(64M) 1.0ms\n")
+    };
+    let banner = "[0.010s][info][gc] Using G1\n";
+    let before = format!("{banner}{}{FULL_START}", end(4, 2));
+    // The next JVM's first pause has the same id, and no start line.
+    let again = format!("{banner}{}", end(1, 3));
+    let parsed = log(&format!("{before}{again}"));
+    assert_eq!((parsed.runs, unfinished(&parsed)), (2, vec![(1, 1)]));
+    // Without its banner: uptime goes back.
+    let parsed = log(&format!("{before}{}", end(1, 0)));
+    assert_eq!((parsed.runs, unfinished(&parsed)), (2, vec![(1, 1)]));
+    // The kill cut the line, and the next JVM went on in it.
+    let cut = format!("{before}[6.000s][info][gc] GC(3) Pause Full 60M->{again}");
+    let parsed = log(&cut);
+    assert_eq!((parsed.runs, unfinished(&parsed)), (2, vec![(1, 1)]));
+}
+
+#[test]
+fn a_pause_can_end_in_the_next_file_of_a_rotated_set() {
+    let first = format!("{BANNER}{}{FULL_START}", pauses(1.0, 3.0, 0..=2));
+    let second = "[6.000s][info][gc] GC(3) Pause Full (G1 Compaction Pause) 60M->6M(64M) 900.0ms\n";
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write(
+        &dir,
+        &[
+            ("gc.log.0", first.as_bytes()),
+            ("gc.log.1", second.as_bytes()),
+        ],
+    );
+    for files in [[0, 1], [1, 0]] {
+        let parsed = parse_files(&files.map(|at| paths[at].clone())).unwrap();
+        assert_eq!((parsed.runs, unfinished(&parsed)), (1, vec![]));
+    }
+}
+
+#[test]
+fn gzip_cut_before_any_gc_may_have_had_gc() {
+    let mut text = BANNER.to_string();
+    for at in 0..2000 {
+        text.push_str(&format!("[{at}.000s][info][gc,init] Line {at}\n"));
+    }
+    let packed = gzip(text.as_bytes());
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write(&dir, &[("gc.log.gz", &packed[..packed.len() / 2])]);
+    assert!(parse_files(&paths).unwrap().may_have_gc);
+}

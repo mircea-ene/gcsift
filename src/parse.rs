@@ -6,7 +6,7 @@ use std::path::PathBuf;
 use crate::collector::{self, CollectorParser};
 use crate::input::{self, RawLine};
 use crate::line::{EPOCH_MIN_SECS, Line, parse_decimal, parse_line, records, strip_escapes};
-use crate::model::{Clock, Collector, Error, Log, Safepoint};
+use crate::model::{Clock, Collector, Error, Log, Safepoint, Unfinished};
 use crate::runs::{FinishedRun, Run};
 
 /// Parses one uncompressed log.
@@ -65,6 +65,14 @@ struct Reader {
     is_file_start: bool,
     /// Whether a file has the end of one run and the start of the next.
     runs_share_file: bool,
+    /// The pause that has started and not ended. A JVM has at most one, as it stops everything.
+    open_pause: Option<OpenPause>,
+}
+
+struct OpenPause {
+    run: u32,
+    gc_id: u64,
+    name: &'static str,
 }
 
 impl Reader {
@@ -81,6 +89,9 @@ impl Reader {
                 stalls: 0,
                 safepoints: Vec::new(),
                 unrecognized: 0,
+                unread_pauses: 0,
+                unfinished: Vec::new(),
+                may_have_gc: false,
                 warnings: Vec::new(),
                 max_heap_kb: vec![None],
             },
@@ -97,6 +108,7 @@ impl Reader {
             files: 0,
             is_file_start: true,
             runs_share_file: false,
+            open_pause: None,
         }
     }
 
@@ -125,13 +137,17 @@ impl Reader {
                 // Its start alone could give a wrong number.
                 self.saw_text = true;
                 self.log.unrecognized += u64::from(line.has_gc_record);
+                self.log.unread_pauses += u64::from(line.has_gc_record);
                 bytes = &[];
             }
+            // The last line of a file that is cut, or still being written.
+            let is_partial = is_cut || !line.bytes.ends_with(b"\n");
             let text = String::from_utf8_lossy(bytes);
             for (record, l) in records(&strip_escapes(&text)) {
-                self.line(record, &l)?;
+                self.line(record, &l, is_partial)?;
             }
             if is_cut {
+                self.log.may_have_gc = true;
                 self.log.warnings.push(format!(
                     "{name} is cut off. Everything before the cut was read."
                 ));
@@ -141,8 +157,9 @@ impl Reader {
         }
     }
 
-    fn line(&mut self, raw: &str, l: &Line) -> Result<(), Error> {
+    fn line(&mut self, raw: &str, l: &Line, is_partial: bool) -> Result<(), Error> {
         self.saw_text |= !l.msg.is_empty();
+        self.log.may_have_gc |= l.gc_id.is_some() || (is_partial && l.msg.starts_with("GC("));
         if is_jdk8_record(l) {
             return Err(Error::LegacyFormat);
         }
@@ -156,8 +173,14 @@ impl Reader {
             if l.gc_id.is_some() {
                 self.run.tagged.get_or_insert(l.has_gc_tag());
             }
-        } else if self.run.tagged == Some(false) && hides_event(l.msg) {
+        } else if self.run.tagged == Some(false)
+            && let Some(event) = hidden_event(l.msg)
+        {
             self.log.unrecognized += 1;
+            self.log.unread_pauses += u64::from(event.starts_with("Pause"));
+        }
+        if let Some(gc_id) = l.gc_id {
+            self.track_pause(gc_id, l.msg, is_partial);
         }
         if self.log.jdk.is_none() {
             self.log.jdk = parse_version(l.msg);
@@ -185,6 +208,44 @@ impl Reader {
         self.event_line(l)?;
         self.note_settled_events();
         Ok(())
+    }
+
+    /// Follows pauses from their `gc,start` line to the line with their length.
+    fn track_pause(&mut self, gc_id: u64, msg: &str, is_partial: bool) {
+        // A cut line may not even have the whole word.
+        let is_pause =
+            msg.starts_with("Pause") || (is_partial && !msg.is_empty() && "Pause".starts_with(msg));
+        if !is_pause {
+            return;
+        }
+        // Lines of one pause have its id. Any other pause shows that the open one never ended.
+        if self.open_pause.as_ref().is_some_and(|p| p.gc_id != gc_id) {
+            self.end_open_pause(false);
+        }
+        self.open_pause = (!collector::looks_timed(msg)).then(|| OpenPause {
+            run: self.log.runs,
+            gc_id,
+            name: pause_name(msg),
+        });
+    }
+
+    /// Records the open pause, if there is one, as never finished.
+    fn end_open_pause(&mut self, at_end: bool) {
+        let Some(OpenPause { run, name, .. }) = self.open_pause.take() else {
+            return;
+        };
+        match self.log.unfinished.last_mut() {
+            Some(known) if known.run == run => {
+                known.count += 1;
+                (known.name, known.at_end) = (name, at_end);
+            }
+            _ => self.log.unfinished.push(Unfinished {
+                run,
+                count: 1,
+                name,
+                at_end,
+            }),
+        }
     }
 
     fn note_settled_events(&mut self) {
@@ -237,6 +298,7 @@ impl Reader {
         // Every JVM logs one before its first GC.
         if self.run.tagged.is_some() {
             self.runs_share_file |= !self.is_file_start;
+            self.end_open_pause(false);
             let next = self.run.split_at_banner(l);
             self.next_run(next);
         }
@@ -254,6 +316,7 @@ impl Reader {
     fn track_run(&mut self, l: &Line) {
         if self.run.uptime_went_back(l) {
             self.runs_share_file |= !self.is_file_start;
+            self.end_open_pause(false);
             self.next_run(Run::new(true));
         } else if self.run.ids_went_back(l) {
             self.run.extend(l);
@@ -343,6 +406,8 @@ impl Reader {
         {
             self.banner(&parse_line(&raw))?;
         }
+        self.end_open_pause(true);
+        self.warn_about_unfinished();
         let last = std::mem::replace(&mut self.run, Run::new(true));
         self.finished.push(last.finish());
         self.measure_runs();
@@ -357,6 +422,24 @@ impl Reader {
                 Err(Error::UnsupportedCollector("not identified".to_string()))
             }
             None => Err(Error::NotGcLog),
+        }
+    }
+
+    fn warn_about_unfinished(&mut self) {
+        for unfinished in &self.log.unfinished {
+            let what = match unfinished.count {
+                1 => unfinished.name.to_string(),
+                n => format!("{n} pauses, the last {},", unfinished.name),
+            };
+            let place = if self.log.runs > 1 {
+                format!(" in JVM run {}", unfinished.run)
+            } else {
+                String::new()
+            };
+            self.log.warnings.push(format!(
+                "{what} started{place} and has no end in the log, so the numbers lack that time. \
+                 The log is incomplete, or the JVM was stopped during a pause."
+            ));
         }
     }
 
@@ -419,11 +502,27 @@ impl Reader {
     }
 }
 
-/// Whether a completed event sits behind other text: `hello[0.3s] GC(2) Pause ... 0.5ms`.
-fn hides_event(msg: &str) -> bool {
-    msg.rsplit_once("] GC(")
-        .and_then(|(_, rest)| rest.split_once(") "))
-        .is_some_and(|(_, event)| collector::looks_timed(event))
+/// A completed event behind other text: `hello[0.3s] GC(2) Pause ... 0.5ms`.
+fn hidden_event(msg: &str) -> Option<&str> {
+    let (_, rest) = msg.rsplit_once("] GC(")?;
+    let (_, event) = rest.split_once(") ")?;
+    collector::looks_timed(event).then_some(event)
+}
+
+/// What to call a pause by its first words. Fixed texts, because they are printed.
+fn pause_name(msg: &str) -> &'static str {
+    const NAMES: [&str; 6] = [
+        "Pause Young",
+        "Pause Full",
+        "Pause Mixed",
+        "Pause Remark",
+        "Pause Cleanup",
+        "Pause Initial Mark",
+    ];
+    NAMES
+        .into_iter()
+        .find(|name| msg.starts_with(name))
+        .unwrap_or("a pause")
 }
 
 /// `2.1: [GC pause (G1 Evacuation Pause) (young), 0.01 secs]`, optionally with a date first or

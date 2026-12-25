@@ -1,13 +1,14 @@
 //! What changed between two logs, such as before and after a tuning change.
 
+use crate::check::why_unavailable;
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down};
 
 /// Below this, one pause moves the high percentiles.
 const FEW_PAUSES: usize = 30;
-const THROUGHPUT: &str = "throughput";
 
 /// Which direction of change is an improvement.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Better {
     Lower,
     Higher,
@@ -17,18 +18,35 @@ enum Better {
 struct Metric {
     name: &'static str,
     value: fn(&Summary) -> Option<f64>,
-    show: fn(f64) -> String,
-    better: Better,
-    of_pauses: bool,
+    kind: Kind,
 }
 
 const fn pause_metric(name: &'static str, value: fn(&Summary) -> Option<f64>) -> Metric {
     Metric {
         name,
         value,
-        show: millis,
-        better: Better::Lower,
-        of_pauses: true,
+        kind: Kind {
+            unit: Unit::Millis,
+            better: Better::Lower,
+            of_pauses: true,
+        },
+    }
+}
+
+const fn other_metric(
+    name: &'static str,
+    unit: Unit,
+    better: Better,
+    value: fn(&Summary) -> Option<f64>,
+) -> Metric {
+    Metric {
+        name,
+        value,
+        kind: Kind {
+            unit,
+            better,
+            of_pauses: false,
+        },
     }
 }
 
@@ -41,32 +59,42 @@ const METRICS: [Metric; 8] = [
     pause_metric("pause time per minute", |s| {
         Some(s.pauses.as_ref()?.total_ms * 60.0 / measured_s(s)?)
     }),
-    Metric {
-        name: THROUGHPUT,
-        value: |s| s.throughput_pct,
-        show: percent_down,
-        better: Better::Higher,
-        of_pauses: false,
-    },
-    Metric {
-        name: "full GCs per hour",
-        value: |s| Some(s.full_gcs as f64 * 3600.0 / measured_s(s)?),
-        show: |rate| format!("{rate:.2}"),
-        better: Better::Lower,
-        of_pauses: false,
-    },
-    Metric {
-        name: "allocation rate",
-        value: |s| s.alloc_mb_per_s,
-        show: |rate| format!("{rate:.1} MB/s"),
-        better: Better::Neither,
-        of_pauses: false,
-    },
+    other_metric("throughput", Unit::Percent, Better::Higher, |s| {
+        s.throughput_pct
+    }),
+    other_metric("full GCs per hour", Unit::PerHour, Better::Lower, |s| {
+        Some(s.full_gcs as f64 * 3600.0 / measured_s(s)?)
+    }),
+    other_metric("allocation rate", Unit::Allocation, Better::Neither, |s| {
+        s.alloc_mb_per_s
+    }),
 ];
+
+/// Compared in place of the rate when neither log has one.
+const FULL_GC_COUNT: Metric = other_metric("full GCs", Unit::Count, Better::Lower, |s| {
+    s.pauses.as_ref().map(|_| s.full_gcs as f64)
+});
 
 /// The run time, if it says enough to divide by, which is when there is a throughput.
 fn measured_s(s: &Summary) -> Option<f64> {
     s.throughput_pct.and(s.wall_s)
+}
+
+/// How a figure is shown and judged.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Kind {
+    unit: Unit,
+    better: Better,
+    of_pauses: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Unit {
+    Millis,
+    Percent,
+    PerHour,
+    Count,
+    Allocation,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -77,12 +105,19 @@ pub struct Delta {
     /// `None` if a value is missing or `before` is 0.
     pub change_pct: Option<f64>,
     pub worse: bool,
+    kind: Kind,
 }
 
 pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
     METRICS
         .iter()
         .map(|metric| {
+            let has_no_rate = [a, b].into_iter().all(|s| measured_s(s).is_none());
+            let metric = if metric.kind.unit == Unit::PerHour && has_no_rate {
+                &FULL_GC_COUNT
+            } else {
+                metric
+            };
             let (before, after) = ((metric.value)(a), (metric.value)(b));
             let both = before.zip(after);
             Delta {
@@ -100,12 +135,13 @@ pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
                     }),
                 worse: both.is_some_and(|(before, after)| {
                     differ(before, after)
-                        && match metric.better {
+                        && match metric.kind.better {
                             Better::Lower => after > before,
                             Better::Higher => after < before,
                             Better::Neither => false,
                         }
                 }),
+                kind: metric.kind,
             }
         })
         .collect()
@@ -116,12 +152,25 @@ fn differ(a: f64, b: f64) -> bool {
     (a - b).abs() > 1e-9 * a.abs().max(b.abs())
 }
 
+/// The metrics that `failures` cannot judge and does not fail for.
+pub fn not_compared(deltas: &[Delta]) -> Vec<&'static str> {
+    deltas
+        .iter()
+        .filter(|d| match (d.before, d.after) {
+            (Some(_), Some(_)) => false,
+            (None, None) => true,
+            _ => d.kind.better == Better::Neither,
+        })
+        .map(|d| d.metric)
+        .collect()
+}
+
 /// Why `b` does not pass as a change that makes nothing worse by more than `max_pct`.
 pub fn failures(deltas: &[Delta], max_pct: f64) -> Vec<String> {
     let mut failures: Vec<String> = deltas.iter().filter_map(|d| failure(d, max_pct)).collect();
     let no_pause_figures = deltas
         .iter()
-        .filter(|d| METRICS.iter().any(|m| m.name == d.metric && m.of_pauses))
+        .filter(|d| d.kind.of_pauses)
         .all(|d| d.before.is_none() && d.after.is_none());
     if no_pause_figures {
         failures.push("no pause figures to compare in either log".to_string());
@@ -131,6 +180,10 @@ pub fn failures(deltas: &[Delta], max_pct: f64) -> Vec<String> {
 
 fn failure(d: &Delta, max_pct: f64) -> Option<String> {
     let metric = d.metric;
+    // What the application allocates is not for the collector to answer for.
+    if d.kind.better == Better::Neither {
+        return None;
+    }
     match (d.before, d.after) {
         (Some(_), None) => Some(format!("{metric} is not available after, only before")),
         (None, Some(_)) => Some(format!("{metric} is not available before, only after")),
@@ -167,8 +220,12 @@ pub fn doubts(a: &Summary, b: &Summary, names: [&str; 2]) -> Vec<String> {
                 count(pauses, "pause")
             ));
         }
-        // Without a throughput there are no rates to doubt.
-        if s.throughput_pct.is_some() && s.wall_s.is_some_and(|secs| secs < 60.0) {
+        if s.throughput_pct.is_none() {
+            doubts.push(format!(
+                "{name}: no throughput or rates per time, {}",
+                why_unavailable(s)
+            ));
+        } else if s.wall_s.is_some_and(|secs| secs < 60.0) {
             doubts.push(format!(
                 "{name}: less than 1 minute of run time, too little for reliable rates"
             ));
@@ -196,16 +253,17 @@ pub fn table(deltas: &[Delta]) -> String {
         let show = |value: Option<f64>| {
             value.map_or_else(
                 || "not available".to_string(),
-                |value| match METRICS.iter().find(|m| m.name == d.metric) {
-                    Some(metric) => (metric.show)(value),
-                    None => value.to_string(),
+                |value| match d.kind.unit {
+                    Unit::Millis => millis(value),
+                    Unit::Percent => percent_down(value),
+                    Unit::PerHour => format!("{value:.2}"),
+                    Unit::Count => value.to_string(),
+                    Unit::Allocation => format!("{value:.1} MB/s"),
                 },
             )
         };
         let change = match (d.before, d.after, d.change_pct) {
             (_, _, Some(0.0)) => "0.0%".to_string(),
-            // A change that is marked must not read as none.
-            (_, _, Some(pct)) if pct.abs() < 0.05 => format!("{pct:+.2}%"),
             (_, _, Some(pct)) => format!("{pct:+.1}%"),
             (Some(_), Some(after), None) if after != 0.0 => "from 0".to_string(),
             (Some(_), Some(_), None) => "0.0%".to_string(),
@@ -213,12 +271,14 @@ pub fn table(deltas: &[Delta]) -> String {
         };
         // A drop from 99% to 98% is 1% of throughput, and twice the time lost.
         let change = match (d.before, d.after) {
-            (Some(before), Some(after)) if d.metric == THROUGHPUT => {
+            (Some(before), Some(after)) if d.kind.unit == Unit::Percent => {
                 format!("{change} ({:+.2} points)", after - before)
             }
             _ => change,
         };
-        let mark = if d.worse { "worse" } else { "" };
+        // Less than 1% is within what two runs of one setup differ by.
+        let is_marked = d.worse && d.change_pct.is_none_or(|pct| pct.abs() >= 1.0 - 1e-9);
+        let mark = if is_marked { "worse" } else { "" };
         out.push_str(&row(
             [d.metric, &show(d.before), &show(d.after), &change],
             mark,
@@ -309,13 +369,6 @@ mod tests {
         assert!(!delta(&compare(&a, &b), "allocation rate").worse);
         assert!(!delta(&compare(&b, &a), "allocation rate").worse);
         assert_eq!(failures(&compare(&a, &b), 0.0), Vec::<String>::new());
-    }
-
-    #[test]
-    fn a_small_change_does_not_read_as_none() {
-        let text = table(&compare(&summary(100.0), &summary(100.02)));
-        let p99 = text.lines().find(|line| line.starts_with("P99")).unwrap();
-        assert!(p99.contains("+0.02%") && p99.ends_with("worse"), "{p99}");
     }
 
     #[test]

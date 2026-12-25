@@ -5,7 +5,7 @@ use std::process::ExitCode;
 
 use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
 use gcsift::check::{Limits, check, lines};
-use gcsift::compare::{compare, doubts, failures, table};
+use gcsift::compare::{compare, doubts, failures, not_compared, table};
 use gcsift::findings::find;
 use gcsift::parse::parse_files;
 use gcsift::report;
@@ -98,12 +98,17 @@ struct CompareArgs {
     fail_above: Option<f64>,
 }
 
+/// Above this, a percentage no longer reads as one.
+const MAX_THRESHOLD: f64 = 1e6;
+
 fn threshold(value: &str) -> Result<f64, String> {
     value
         .parse()
         .ok()
-        .filter(|pct: &f64| *pct >= 0.0 && pct.is_finite())
-        .ok_or_else(|| "expected a number that is 0 or more".to_string())
+        .filter(|pct| (0.0..=MAX_THRESHOLD).contains(pct))
+        // -0 would be printed with its sign.
+        .map(f64::abs)
+        .ok_or_else(|| format!("expected a number from 0 to {MAX_THRESHOLD}"))
 }
 
 /// Milliseconds from `200`, `200ms` or `0.2s`.
@@ -232,10 +237,21 @@ fn run_compare(args: &CompareArgs) -> Result<ExitCode, String> {
     let mut text = table(&deltas);
     let mut code = ExitCode::SUCCESS;
     if let Some(max_pct) = args.fail_above {
-        let failures = failures(&deltas, max_pct);
+        let mut failures = failures(&deltas, max_pct);
+        for (side, s) in [("before", &before), ("after", &after)] {
+            if let Some(why) = s.missing_pauses() {
+                failures.push(format!("{side} the change, {why}"));
+            }
+        }
         text.push('\n');
         if failures.is_empty() {
-            text.push_str(&format!("PASS  nothing is worse by more than {max_pct}%\n"));
+            let skipped = match not_compared(&deltas).join(", ") {
+                none if none.is_empty() => none,
+                names => format!("; not compared: {names}"),
+            };
+            text.push_str(&format!(
+                "PASS  nothing is worse by more than {max_pct}%{skipped}\n"
+            ));
         } else {
             code = ExitCode::from(1);
             for failure in failures {

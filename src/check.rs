@@ -1,5 +1,7 @@
 //! Limits for CI. A limit passes only on data that shows it is kept.
 
+use std::borrow::Cow;
+
 use crate::report::NEEDS_UPTIME;
 use crate::stats::Summary;
 use crate::units::{millis, percent_down};
@@ -11,7 +13,6 @@ const THROUGHPUT: &str = "throughput";
 
 const NO_GC: &str = "no GC in this log";
 const NO_PAUSES: &str = "the log has no pause data, -Xlog:gc* adds it";
-const UNREAD: &str = "the log has GC lines that could not be read";
 const TOO_SHORT: &str = "the log covers too little time to measure it";
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -28,41 +29,39 @@ pub struct Verdict {
     pub limit: f64,
     pub actual: Option<f64>,
     pub pass: bool,
-    /// Why there is no actual value.
-    pub reason: Option<&'static str>,
+    /// Why there is no actual value, or why it cannot be trusted.
+    pub reason: Option<Cow<'static, str>>,
 }
 
-/// One verdict for each limit that is set.
+/// One verdict for each limit that is set. A limit fails if pauses are known to be missing.
 pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
-    // Nothing to judge is only good news if every GC line was understood.
-    let no_gc = s.gc_events == 0 && s.unrecognized == 0;
-    let why_missing = if s.gc_events == 0 {
-        UNREAD
-    } else if s.pauses.is_none() {
-        NO_PAUSES
-    } else {
-        match s.wall_s {
-            None => NEEDS_UPTIME,
-            Some(_) => TOO_SHORT,
+    // Nothing to judge is only good news if there is no sign of GC.
+    let no_gc = !s.may_have_gc && s.unrecognized == 0;
+    let missing = s.missing_pauses();
+    let why_no_value = missing
+        .clone()
+        .map_or_else(|| Cow::from(why_unavailable(s)), Cow::from);
+    let verdict = |name, limit, actual: Option<f64>, is_kept: fn(f64, f64) -> bool| {
+        let is_kept = no_gc || actual.is_some_and(|actual| is_kept(actual, limit));
+        let reason = match &missing {
+            // A limit that fails anyway has said enough.
+            Some(missing) if is_kept => Some(Cow::from(missing.clone())),
+            _ if no_gc => Some(Cow::from(NO_GC)),
+            _ => actual.is_none().then(|| why_no_value.clone()),
+        };
+        Verdict {
+            name,
+            limit,
+            actual: actual.filter(|_| !no_gc),
+            pass: is_kept && missing.is_none(),
+            reason,
         }
-    };
-    let verdict = |name, limit, actual: Option<f64>, is_kept: fn(f64, f64) -> bool| Verdict {
-        name,
-        limit,
-        actual: actual.filter(|_| !no_gc),
-        pass: no_gc || actual.is_some_and(|actual| is_kept(actual, limit)),
-        reason: if no_gc {
-            Some(NO_GC)
-        } else {
-            actual.is_none().then_some(why_missing)
-        },
     };
     let at_most: fn(f64, f64) -> bool = |actual, limit| actual <= limit;
     // Exactly the limit can come out slightly lower.
     let at_least: fn(f64, f64) -> bool = |actual, limit| actual >= limit - 1e-9;
     let pauses = s.pauses.as_ref();
-    // A log can have pause data without any full GC, but not without any GC line that was read.
-    let full_gcs = (s.gc_events > 0).then_some(s.full_gcs as f64);
+    let full_gcs = pauses.map(|_| s.full_gcs as f64);
     [
         l.max_pause_ms
             .map(|limit| verdict(MAX_PAUSE, limit, pauses.map(|p| p.max_ms), at_most)),
@@ -76,6 +75,17 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     .into_iter()
     .flatten()
     .collect()
+}
+
+/// Why a log has no value for a pause figure or for what is computed from them.
+pub(crate) fn why_unavailable(s: &Summary) -> &'static str {
+    if s.pauses.is_none() {
+        NO_PAUSES
+    } else if s.wall_s.is_none() {
+        NEEDS_UPTIME
+    } else {
+        TOO_SHORT
+    }
 }
 
 /// One `PASS` or `FAIL` line for each verdict.
@@ -95,7 +105,7 @@ fn line(v: &Verdict) -> String {
                     .strip_suffix('%')
                     .and_then(|number| number.parse::<f64>().ok())
                     .is_some_and(|number| number >= v.limit);
-                if looks_kept == v.pass {
+                if looks_kept == (v.pass || v.reason.is_some()) {
                     rounded
                 } else {
                     format!("{pct}%")
@@ -105,20 +115,24 @@ fn line(v: &Verdict) -> String {
         }
         _ => match v.actual {
             // Different values that round to the same text are shown in full.
-            Some(ms) if ms != v.limit && format!("{ms:.3}") == format!("{:.3}", v.limit) => {
+            Some(ms)
+                if ms != v.limit
+                    && (millis(ms) == millis(v.limit)
+                        || format!("{ms:.3}") == format!("{:.3}", v.limit)) =>
+            {
                 (Some(format!("{ms} ms")), format!("{} ms", v.limit))
             }
             actual => (actual.map(millis), millis(v.limit)),
         },
     };
-    let actual = actual.unwrap_or_else(|| {
-        let reason = v.reason.unwrap_or_default();
-        if v.pass {
-            reason.to_string()
-        } else {
-            format!("not available, {reason}")
-        }
-    });
+    let reason = v.reason.as_deref().unwrap_or_default();
+    let actual = match actual {
+        // A value within the limit that still fails needs its reason too.
+        Some(actual) if !reason.is_empty() => format!("{actual}, but {reason}"),
+        Some(actual) => actual,
+        None if v.pass => reason.to_string(),
+        None => format!("not available, {reason}"),
+    };
     format!("{result}  {}: {actual} (limit {limit})\n", v.name)
 }
 
@@ -145,7 +159,7 @@ mod tests {
     }
 
     fn reasons(verdicts: &[Verdict]) -> Vec<Option<&str>> {
-        verdicts.iter().map(|v| v.reason).collect()
+        verdicts.iter().map(|v| v.reason.as_deref()).collect()
     }
 
     const FULL: &str = "Pause Full (System.gc()) 60M->6M(64M)";
@@ -196,18 +210,16 @@ mod tests {
             "[9.000s][info][gc] GC(0) Concurrent Mark Cycle 5.000ms\n",
             &ALL,
         );
-        assert_eq!(passes(&got), [false, false, true, false]);
-        assert_eq!(
-            reasons(&got),
-            [Some(NO_PAUSES), Some(NO_PAUSES), None, Some(NO_PAUSES)]
-        );
+        assert_eq!(passes(&got), [false; 4]);
+        assert_eq!(reasons(&got), [Some(NO_PAUSES); 4]);
     }
 
     #[test]
     fn a_log_whose_only_gc_lines_cannot_be_read_fails() {
         let got = verdicts("[9.000s][info][gc] GC(0) Pause Mystery 9000.000ms\n", &ALL);
         assert_eq!(passes(&got), [false; 4]);
-        assert_eq!(reasons(&got), [Some(UNREAD); 4]);
+        let unread = "the log has a pause that could not be read";
+        assert_eq!(reasons(&got), [Some(unread); 4]);
     }
 
     #[test]

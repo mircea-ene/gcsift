@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use serde::{Serialize, Serializer};
 
-use crate::model::{Clock, Collector, Event, Kind, Log};
+use crate::model::{Clock, Collector, Event, Kind, Log, Unfinished};
 
 const LONGEST: usize = 5;
 
@@ -37,9 +37,9 @@ pub struct Summary {
     /// Share of the run time not spent in GC pauses. Safepoints are not counted.
     pub throughput_pct: Option<f64>,
     pub pauses: Option<PauseStats>,
-    /// Pauses and concurrent work. Tells a log without GC from one without pause data.
+    /// Whether there may have been GC, though `pauses` may have nothing of it.
     #[serde(skip)]
-    pub gc_events: usize,
+    pub may_have_gc: bool,
     pub full_gcs: usize,
     /// Pauses by cause, by total time, largest first.
     #[serde(serialize_with = "causes_as_objects")]
@@ -52,9 +52,28 @@ pub struct Summary {
     pub max_time_to_safepoint_ms: Option<f64>,
     pub stalls: u64,
     pub unrecognized: u64,
+    #[serde(skip)]
+    pub unread_pauses: u64,
+    #[serde(skip)]
+    pub unfinished: Vec<Unfinished>,
     pub warnings: Vec<String>,
     /// The maximum heap of each run, in order.
     pub max_heap_kb: Vec<Option<u64>>,
+}
+
+impl Summary {
+    /// Why pauses are missing from the numbers, if some are known to be.
+    pub fn missing_pauses(&self) -> Option<String> {
+        if let Some(last) = self.unfinished.last() {
+            Some(if last.at_end {
+                format!("the log ends inside {}", last.name)
+            } else {
+                format!("the log has no end for {}", last.name)
+            })
+        } else {
+            (self.unread_pauses > 0).then(|| "the log has a pause that could not be read".into())
+        }
+    }
 }
 
 /// The nearest-rank percentile of values in ascending order. `None` if there are none.
@@ -107,7 +126,7 @@ pub fn summarize(log: &Log) -> Summary {
         clock: log.clock,
         throughput_pct,
         pauses,
-        gc_events: log.events.len(),
+        may_have_gc: log.may_have_gc,
         full_gcs,
         by_cause,
         longest: longest.into_iter().cloned().collect(),
@@ -117,6 +136,8 @@ pub fn summarize(log: &Log) -> Summary {
             .map(|all| all.iter().map(|s| s.reaching_ms).fold(0.0, f64::max)),
         stalls: log.stalls,
         unrecognized: log.unrecognized,
+        unread_pauses: log.unread_pauses,
+        unfinished: log.unfinished.clone(),
         warnings: log.warnings.clone(),
         max_heap_kb: log.max_heap_kb.clone(),
     }
@@ -237,6 +258,9 @@ mod tests {
             stalls: 0,
             safepoints: Vec::new(),
             unrecognized: 0,
+            unread_pauses: 0,
+            unfinished: Vec::new(),
+            may_have_gc: false,
             warnings: Vec::new(),
             max_heap_kb: vec![None],
         }

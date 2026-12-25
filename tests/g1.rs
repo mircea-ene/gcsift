@@ -561,3 +561,76 @@ fn missing_file_is_named() {
     assert!(matches!(error, Error::Io(_)));
     assert!(error.to_string().contains("such.log"), "{error}");
 }
+
+/// `make-fixtures.sh` joins the head and the tail of a run. In three fixtures the head ends
+/// after a `gc,start` line, so the length of that pause really is not in the file.
+#[test]
+fn fixtures_lack_only_the_pauses_cut_out_of_them() {
+    for (name, missing) in FIXTURES.iter().zip([1, 0, 1, 1, 0]) {
+        let log = parse_files(&[fixture(name)]).unwrap();
+        let found: u64 = log.unfinished.iter().map(|u| u.count).sum();
+        assert_eq!((found, log.unread_pauses), (missing, 0), "{name}");
+    }
+}
+
+/// The run, number, name and place of the pauses that started and have no end.
+fn unfinished(log: &Log) -> Vec<(u32, u64, &str, bool)> {
+    log.unfinished
+        .iter()
+        .map(|u| (u.run, u.count, u.name, u.at_end))
+        .collect()
+}
+
+#[test]
+fn a_start_without_an_end_is_an_unfinished_pause() {
+    let start = |id: u64, pause: &str| format!("[{id}.000s][info][gc,start] GC({id}) {pause}\n");
+    let end = |id: u64, pause: &str| {
+        format!("[{id}.500s][info][gc] GC({id}) {pause} 60M->6M(64M) 1.0ms\n")
+    };
+    let full = "Pause Full (G1 Compaction Pause)";
+    let young = "Pause Young (Normal) (G1 Evacuation Pause)";
+    let parsed =
+        |lines: &[String]| log(&format!("[0.000s][info][gc] Using G1\n{}", lines.concat()));
+
+    let got = parsed(&[start(1, young), end(1, young), start(2, full)]);
+    assert_eq!(unfinished(&got), [(1, 1, "Pause Full", true)]);
+    // Two that never ended, one of them in the middle.
+    let got = parsed(&[start(1, full), end(2, young), start(3, young)]);
+    assert_eq!(unfinished(&got), [(1, 2, "Pause Young", true)]);
+    let got = parsed(&[start(1, full), end(2, young)]);
+    assert_eq!(unfinished(&got), [(1, 1, "Pause Full", false)]);
+    // An end without a start is normal: a rotated file, or `-Xlog:gc`.
+    let got = parsed(&[end(1, young), end(2, full)]);
+    assert_eq!(unfinished(&got), []);
+    // A line that is cut before it tells which pause.
+    let got = parsed(&[end(1, young), "[2.000s][info][gc] GC(2) Pau".to_string()]);
+    assert_eq!(unfinished(&got), [(1, 1, "a pause", true)]);
+    let got = parsed(&[
+        end(1, young),
+        "[2.000s][info][gc] GC(2) Concurrent Ma".to_string(),
+    ]);
+    assert_eq!(unfinished(&got), []);
+}
+
+#[test]
+fn unread_pauses_are_told_from_other_unread_lines() {
+    let text = "\
+[0.000s][gc] Using G1
+[1.000s][gc] GC(0) Pause Mystery 9.0ms
+[2.000s][gc] GC(1) Pause Full 9,0x ms
+[3.000s][gc] GC(2) Concurrent Mystery 9.0ms
+";
+    let log = log(text);
+    assert_eq!((log.unrecognized, log.unread_pauses), (3, 2));
+    assert_eq!(unfinished(&log), []);
+}
+
+#[test]
+fn a_log_knows_whether_it_may_have_had_gc() {
+    let may_have_gc = |line| log(&format!("[0.000s][gc] Using G1\n{line}")).may_have_gc;
+    assert!(!may_have_gc("[0.001s][gc,init] Version: 17\n"));
+    assert!(may_have_gc(
+        "[1.000s][gc,heap] GC(0) Eden regions: 1->0(2)\n"
+    ));
+    assert!(may_have_gc("[1.000s][gc] GC(0"));
+}

@@ -314,7 +314,7 @@ fn check_says_on_stderr_that_numbers_may_be_incomplete() {
         "gc.log",
         "[0.000s][info][gc] Using G1\n\
          [1.000s][info][gc] GC(0) Pause Young (Normal) 60M->6M(64M) 1.000ms\n\
-         [2.000s][info][gc] GC(1) Pause Mystery\u{1b}[31m 9000.000ms\n",
+         [2.000s][info][gc] GC(1) Concurrent Mystery\u{1b}[31m 9000.000ms\n",
     );
     let (code, out, err) = run("check", &[&log], &["--max-pause", "200"]);
     assert_eq!(code, 0, "{out}");
@@ -328,7 +328,7 @@ fn check_keeps_its_exit_code_when_the_pipe_is_closed() {
     drop(reader);
     let output = std::process::Command::new(env!("CARGO_BIN_EXE_gcsift"))
         .arg("check")
-        .arg(fixture("g1.log"))
+        .arg(fixture("g1_basic.log"))
         .args(["--max-pause", "0"])
         .stdout(writer)
         .stderr(Stdio::piped())
@@ -366,7 +366,8 @@ fn compare_shows_both_logs_and_the_change() {
         row(&out, "P99 pause"),
         "P99 pause 10.000 ms 12.000 ms +20.0% worse"
     );
-    assert!(row(&out, "throughput").contains("points) worse"), "{out}");
+    // Less than 1% of throughput is not marked.
+    assert!(row(&out, "throughput").ends_with("(-0.20 points)"), "{out}");
     assert_eq!(
         row(&out, "full GCs per hour"),
         "full GCs per hour 0.00 0.00 0.0%"
@@ -497,4 +498,197 @@ fn compare_keeps_its_exit_code_when_the_pipe_is_closed() {
         .unwrap();
     assert!(!String::from_utf8_lossy(&output.stderr).contains("standard output"));
     assert_eq!(output.status.code(), Some(1));
+}
+
+const BANNER: &str = "[0.000s][info][gc] Using G1\n";
+const YOUNG_DONE: &str =
+    "[10.000s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 60M->6M(64M) 1.000ms\n";
+const FULL_STARTED: &str = "[100.000s][info][gc,start] GC(1) Pause Full (G1 Compaction Pause)\n";
+const LIMITS: [&str; 8] = [
+    "--max-pause",
+    "200ms",
+    "--p99",
+    "200ms",
+    "--max-full-gcs",
+    "9",
+    "--min-throughput",
+    "0",
+];
+
+/// Exit code and output of `check` with limits that any healthy log here passes.
+fn check_generous(log: &Path) -> (i32, String, String) {
+    run("check", &[log], &LIMITS)
+}
+
+#[test]
+fn check_shows_a_difference_above_a_second() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = pauses_log(dir.path(), "gc.log", 10, &[1000.001]);
+    let (code, out, _) = run("check", &[&log], &["--max-pause", "1s"]);
+    assert_eq!(code, 1);
+    assert_eq!(out, "FAIL  max pause: 1000.001 ms (limit 1000 ms)\n");
+}
+
+#[test]
+fn check_fails_on_a_pause_that_never_finished() {
+    let dir = tempfile::tempdir().unwrap();
+    let cut = "[100.000s][info][gc] GC(1) Pause Full (G1 Compaction Pause) 60M->6M(64M) 90";
+    for (name, text) in [
+        ("only", format!("{BANNER}{FULL_STARTED}")),
+        ("after", format!("{BANNER}{YOUNG_DONE}{FULL_STARTED}")),
+        ("cut", format!("{BANNER}{YOUNG_DONE}{cut}")),
+        ("cut-only", format!("{BANNER}{cut}")),
+        (
+            "cut-early",
+            format!("{BANNER}{YOUNG_DONE}[100.000s][info][gc] GC(1) Pa"),
+        ),
+    ] {
+        let log = write_log(dir.path(), name, &text);
+        let (code, out, err) = check_generous(&log);
+        assert_eq!(code, 1, "{name}: {out}");
+        assert!(out.lines().all(|l| l.starts_with("FAIL")), "{name}: {out}");
+        let pause = if name == "cut-early" {
+            "a pause"
+        } else {
+            "Pause Full"
+        };
+        assert!(
+            out.contains(&format!("the log ends inside {pause}")),
+            "{name}: {out}"
+        );
+        assert!(!out.contains("no GC"), "{name}: {out}");
+        assert!(err.contains("has no end"), "{name}: {err}");
+        if name == "after" {
+            assert!(out.contains("throughput: 99.99%, but"), "{out}");
+        }
+        assert!(report(&[&log]).1.contains("has no end"), "{name}");
+    }
+}
+
+#[test]
+fn check_fails_on_logs_that_lost_their_pauses() {
+    let dir = tempfile::tempdir().unwrap();
+    // Only the summaries, which are the lines with pause lengths, were filtered out.
+    let filtered = write_log(
+        dir.path(),
+        "filtered.log",
+        &format!("{BANNER}[1.000s][info][gc,heap] GC(0) Eden regions: 1->0(2)\n"),
+    );
+    // Compressed, and cut off before the first pause.
+    let mut text = BANNER.to_string();
+    for at in 0..2000 {
+        text.push_str(&format!("[{at}.000s][info][gc,init] Line {at}\n"));
+    }
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    std::io::Write::write_all(&mut encoder, text.as_bytes()).unwrap();
+    let packed = encoder.finish().unwrap();
+    let cut = dir.path().join("cut.gz");
+    fs::write(&cut, &packed[..packed.len() / 2]).unwrap();
+    for log in [filtered, cut] {
+        let (code, out, _) = check_generous(&log);
+        assert_eq!(code, 1, "{out}");
+        assert_eq!(out.matches("no pause data").count(), 4, "{out}");
+    }
+}
+
+#[test]
+fn unread_pauses_fail_and_unread_concurrent_work_only_warns() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = pauses_log(dir.path(), "before.log", 10, &[1.0]);
+    let base = fs::read_to_string(&before).unwrap();
+    let long = format!("[20.000s][info][gc] GC(1) {}", "x".repeat(70_000));
+    for (line, fails) in [
+        (
+            "[20.000s][info][gc] GC(1) Pause Mystery 60M->6M(64M) 9000.000ms",
+            true,
+        ),
+        ("[20.000s][info][gc] GC(1) Pause Full 9000,x ms", true),
+        (long.as_str(), true),
+        (
+            "[20.000s][info][gc] GC(1) Concurrent Mystery 9000.000ms",
+            false,
+        ),
+    ] {
+        let after = write_log(dir.path(), "after.log", &format!("{base}{line}\n"));
+        let (code, out, err) = check_generous(&after);
+        assert_eq!(code, i32::from(fails), "{out}");
+        assert_eq!(out.contains("could not be read"), fails, "{out}");
+        assert!(err.contains("not recognized"), "{err}");
+        for files in [[&before, &after], [&after, &before]] {
+            let (code, out, _) = compare(files[0], files[1], &["--fail-above", "1000000"]);
+            assert_eq!(code, i32::from(fails), "{out}");
+            assert_eq!(out.contains("could not be read"), fails, "{out}");
+        }
+    }
+}
+
+#[test]
+fn check_fails_full_gcs_without_pause_data() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = format!("{BANNER}[9.000s][info][gc] GC(0) Concurrent Mark Cycle 5.000ms\n");
+    let log = write_log(dir.path(), "gc.log", &text);
+    let (code, out, _) = run("check", &[&log], &["--max-full-gcs", "0"]);
+    assert_eq!(code, 1, "{out}");
+}
+
+#[test]
+fn compare_counts_full_gcs_when_there_is_no_run_time() {
+    let dir = tempfile::tempdir().unwrap();
+    let young = "[gc] GC(0) Pause Young (Normal) 60M->6M(64M) 5.000ms\n";
+    let full = "[gc] GC(1) Pause Full 60M->6M(64M) 5.000ms\n";
+    let before = write_log(dir.path(), "a.log", &format!("[gc] Using G1\n{young}"));
+    let text = format!("[gc] Using G1\n{young}{}", full.repeat(10));
+    let after = write_log(dir.path(), "b.log", &text);
+    let (code, out, err) = compare(&before, &after, &["--fail-above", "10"]);
+    assert_eq!(code, 1, "{out}");
+    assert_eq!(row(&out, "full GCs"), "full GCs 0 10 from 0 worse");
+    assert!(out.contains("FAIL  full GCs rose from 0"), "{out}");
+    assert!(
+        err.contains("a.log: ") && err.contains("-Xlog:gc*"),
+        "{err}"
+    );
+    let (code, out, _) = compare(&before, &before, &["--fail-above", "10"]);
+    assert_eq!(code, 0, "{out}");
+    let passed = out.lines().find(|l| l.starts_with("PASS")).unwrap();
+    assert!(
+        passed.contains("not compared: pause time per minute, throughput, allocation rate"),
+        "{out}"
+    );
+}
+
+#[test]
+fn compare_never_fails_for_the_allocation_rate() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = pauses_log(dir.path(), "before.log", 1, &[1.0; 100]);
+    let text = fs::read_to_string(&before)
+        .unwrap()
+        .replace(" 60M->6M(64M)", "");
+    let after = write_log(dir.path(), "after.log", &text);
+    let (code, out, _) = compare(&before, &after, &["--fail-above", "10"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("not compared: allocation rate"), "{out}");
+}
+
+#[test]
+fn compare_marks_changes_from_1_percent() {
+    let dir = tempfile::tempdir().unwrap();
+    let before = pauses_log(dir.path(), "before.log", 1, &[100.0; 100]);
+    for (ms, marked) in [(100.9, false), (101.0, true)] {
+        let after = pauses_log(dir.path(), "after.log", 1, &[ms; 100]);
+        let (_, out, _) = compare(&before, &after, &[]);
+        assert_eq!(row(&out, "P99 pause").ends_with("worse"), marked, "{out}");
+        // The threshold still sees the exact change.
+        assert_eq!(compare(&before, &after, &["--fail-above", "0.5"]).0, 1);
+    }
+}
+
+#[test]
+fn compare_takes_thresholds_up_to_a_million() {
+    let log = fixture("g1_basic.log");
+    for pct in ["1000001", "1e308"] {
+        assert_eq!(compare(&log, &log, &["--fail-above", pct]).0, 2, "{pct}");
+    }
+    let (code, out, _) = compare(&log, &log, &["--fail-above=-0"]);
+    assert_eq!(code, 0);
+    assert!(out.contains("more than 0%"), "{out}");
 }

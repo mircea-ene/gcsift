@@ -58,14 +58,16 @@ impl CollectorParser for G1Parser {
             return;
         }
         let Some((text, duration_ms)) = split_timed(l.msg) else {
-            out.unrecognized += u64::from(looks_timed(l.msg));
+            if looks_timed(l.msg) {
+                count_unread(out, l.msg);
+            }
             return;
         };
         if is_cycle_phase(text) {
             return;
         }
         let Some(rule) = classify(text) else {
-            out.unrecognized += 1;
+            count_unread(out, text);
             return;
         };
         // A Remark shares the id of the Concurrent Start pause before it.
@@ -89,6 +91,12 @@ impl CollectorParser for G1Parser {
             },
         });
     }
+}
+
+/// Counts a line that looks like a completed event and matches no rule.
+fn count_unread(out: &mut Log, msg: &str) {
+    out.unrecognized += 1;
+    out.unread_pauses += u64::from(msg.starts_with("Pause"));
 }
 
 fn is_cycle_phase(text: &str) -> bool {

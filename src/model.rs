@@ -96,6 +96,17 @@ pub struct Safepoint {
     pub total_ms: f64,
 }
 
+/// Pauses of one JVM run that started and have no end in the log, so their length is not known.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unfinished {
+    pub run: u32,
+    pub count: u64,
+    /// The last of them, such as `Pause Full`, or `a pause` if the line does not tell.
+    pub name: &'static str,
+    /// Whether the log ends inside it.
+    pub at_end: bool,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct Log {
     pub collector: Collector,
@@ -112,6 +123,12 @@ pub struct Log {
     /// Lines that look like a completed pause or concurrent phase but match no rule, and GC lines
     /// too long to read.
     pub unrecognized: u64,
+    /// Those of `unrecognized` that may be pauses: they look like one or are too long to read.
+    pub unread_pauses: u64,
+    /// In run order.
+    pub unfinished: Vec<Unfinished>,
+    /// Whether a line has a GC id or the input is cut off. If not, there was no GC.
+    pub may_have_gc: bool,
     /// Doubts about the input, as plain sentences for the user.
     pub warnings: Vec<String>,
     /// `Heap Max Capacity` of each run, in order. `None` for a run that did not log it.
