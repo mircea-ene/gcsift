@@ -831,3 +831,22 @@ fn check_ignores_refinement_statistics() {
     let (code, _, err) = check_generous(&log);
     assert_eq!((code, err.as_str()), (0, ""));
 }
+
+#[test]
+fn check_does_not_pass_a_throughput_computed_from_a_mix() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut text = BANNER.to_string();
+    for id in 0..30 {
+        for uptime in [100 + id, id + 1] {
+            let gc = uptime % 100;
+            text.push_str(&format!(
+                "[{uptime}.000s][info][gc] GC({gc}) Pause Young (Normal) 60M->6M(64M) 1.000ms\n"
+            ));
+        }
+    }
+    let log = write_log(dir.path(), "gc.log", &text);
+    let (code, out, err) = run("check", &[&log], &["--min-throughput", "95"]);
+    assert_eq!(code, 1, "{out}");
+    assert!(out.contains("several JVMs"), "{out}");
+    assert_eq!(err.lines().count(), 1, "{err}");
+}

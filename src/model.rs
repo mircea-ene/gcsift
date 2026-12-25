@@ -130,6 +130,9 @@ pub struct Log {
     /// Whether the lines of several JVMs are mixed in one stream, so that the runs cannot be
     /// told apart or timed. `runs` is then 1.
     pub mixed: bool,
+    /// Whether the runs look out of order or mixed, too little to say which. `wall_s` is then
+    /// `None`.
+    pub times_unclear: bool,
     /// Whether compressed input stops too early.
     pub cut_off: bool,
     /// Whether a line has a GC id or the input is cut off. If not, there was no GC.

@@ -8,7 +8,7 @@ use crate::collector::{self, CollectorParser};
 use crate::input::{self, RawLine, Warnings};
 use crate::line::{EPOCH_MIN_SECS, Line, parse_decimal, parse_line, records, strip_escapes};
 use crate::model::{Clock, Collector, Error, Log, Safepoint, Unfinished};
-use crate::runs::{FinishedRun, Run};
+use crate::runs::{FinishedRun, Run, Sequences, is_whole_pause_end};
 use crate::units::count;
 
 /// What to call a pause whose line does not tell.
@@ -17,6 +17,10 @@ const UNNAMED_PAUSE: &str = "a pause";
 /// How many pauses that seemed to never end can still get their end, which is one for each other
 /// JVM that writes to the same stream.
 const MAX_ABANDONED: usize = 16;
+
+/// How often an earlier sequence of GC ids must go on before the log counts as mixed. JVMs that
+/// write to one stream take turns all the time; fewer can come from logs joined by hand.
+const MIN_RETURNS_OF_A_MIX: u32 = 3;
 
 /// Parses one uncompressed log.
 pub fn parse<R: BufRead>(mut r: R) -> Result<Log, Error> {
@@ -32,6 +36,8 @@ pub fn parse_files(paths: &[PathBuf]) -> Result<Log, Error> {
     let mut reader = Reader::new();
     for file in input::prepare(paths, &mut reader.log.warnings) {
         reader.run.start_file(file.name.clone());
+        // Each file can be its own JVM, so only what goes on within one counts.
+        reader.sequences = Sequences::default();
         reader.files += 1;
         reader.is_file_start = true;
         input::open(&file.path)
@@ -80,6 +86,9 @@ struct Reader {
     abandoned: VecDeque<OpenPause>,
     cut_warnings: Warnings,
     gap_warnings: Warnings,
+    sequences: Sequences,
+    /// How often an earlier sequence of GC ids went on.
+    returns: u32,
 }
 
 struct OpenPause {
@@ -112,6 +121,7 @@ impl Reader {
                 unfinished: Vec::new(),
                 may_have_gc: false,
                 mixed: false,
+                times_unclear: false,
                 cut_off: false,
                 warnings: Vec::new(),
                 max_heap_kb: vec![None],
@@ -133,6 +143,8 @@ impl Reader {
             abandoned: VecDeque::new(),
             cut_warnings: Warnings::default(),
             gap_warnings: Warnings::default(),
+            sequences: Sequences::default(),
+            returns: 0,
         }
     }
 
@@ -206,6 +218,14 @@ impl Reader {
         {
             self.log.unrecognized += 1;
             self.log.unread_pauses += u64::from(event.starts_with("Pause"));
+        }
+        // Application output can quote a GC line.
+        if let Some(gc_id) = l.gc_id
+            && (l.has_gc_tag() || self.run.tagged == Some(false))
+            && is_whole_pause_end(l.msg)
+            && self.sequences.add(gc_id, l)
+        {
+            self.returns += 1;
         }
         // A start line that is cut before it says what starts.
         if is_partial
@@ -510,6 +530,7 @@ impl Reader {
         std::mem::take(&mut self.cut_warnings).add_to(&mut self.log.warnings, |n| {
             format!("Also {} cut off.", count(n, "more file"))
         });
+        self.log.mixed |= self.returns >= MIN_RETURNS_OF_A_MIX;
         if self.log.mixed {
             self.merge_mixed_runs();
             self.log.warnings.push(
@@ -526,6 +547,16 @@ impl Reader {
                 )
             });
             self.measure_runs();
+            if self.returns > 0 {
+                self.log.times_unclear = true;
+                self.log.wall_s = None;
+                self.log.warnings.push(
+                    "A collection goes on where an earlier JVM run stopped, so the order of the \
+                     runs is not clear and run time is not known. Several JVMs may write to this \
+                     log."
+                        .to_string(),
+                );
+            }
         }
         self.warn_about_unfinished();
         self.settle_clock();

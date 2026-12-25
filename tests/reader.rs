@@ -1047,3 +1047,146 @@ fn warnings_of_one_kind_are_cut_short() {
         got.warnings
     );
 }
+
+/// `-Xlog:gc` output of JVMs that write to one stream: the JVM number `n` starts `starts[n]`
+/// seconds after 10:00 and then collects every 300 ms. `clocks` is `uptime`, `time` or `both`.
+fn interleaved(clocks: &str, starts: &[f64], pauses: u32) -> String {
+    let mut lines = Vec::new();
+    for &start in starts {
+        for id in 0..pauses {
+            let uptime = 0.1 + 0.3 * f64::from(id);
+            let at = start + uptime;
+            let wall = format!("[2026-12-25T10:00:{at:06.3}+0000]");
+            let up = format!("[{uptime:.3}s]");
+            let decorators = match clocks {
+                "uptime" => up,
+                "time" => wall,
+                _ => wall + &up,
+            };
+            lines.push((at, format!("{decorators}[info][gc] GC({id}) {YOUNG}\n")));
+        }
+    }
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    lines.into_iter().map(|(_, line)| line).collect()
+}
+
+#[test]
+fn interleaved_jvms_are_recognized_without_start_lines() {
+    for clocks in ["uptime", "time", "both"] {
+        for starts in [&[0.0, 2.05][..], &[0.0, 2.05, 4.1]] {
+            let text = interleaved(clocks, starts, 30);
+            let got = log(&format!("{BANNER}{text}"));
+            let case = format!("{clocks}, {} JVMs", starts.len());
+            assert!(got.mixed, "{case}");
+            assert_eq!((got.runs, got.wall_s), (1, None), "{case}");
+            assert_eq!(got.events.len(), 30 * starts.len(), "{case}");
+            assert_eq!(got.warnings.len(), 1, "{case}: {:?}", got.warnings);
+        }
+    }
+}
+
+#[test]
+fn a_crash_loop_is_not_a_mix() {
+    // Short and long runs, so that the next run's clock and ids can be behind or ahead.
+    let text: String = (0..30)
+        .map(|run| {
+            let pauses = 1 + run % 4;
+            let lines = interleaved("uptime", &[0.0], pauses);
+            format!("{BANNER}{lines}")
+        })
+        .collect();
+    let got = log(&text);
+    assert!(!got.mixed && !got.times_unclear);
+    assert_eq!(got.runs, 30);
+    assert!(got.wall_s.is_some());
+}
+
+#[test]
+fn separate_files_are_not_a_mix() {
+    let jvm = |start: f64| interleaved("both", &[start], 30);
+    let dir = tempfile::tempdir().unwrap();
+    // Two pods that ran at the same time.
+    let pods = write(
+        &dir,
+        &[
+            ("a.log", format!("{BANNER}{}", jvm(0.0)).as_bytes()),
+            ("b.log", format!("{BANNER}{}", jvm(2.05)).as_bytes()),
+        ],
+    );
+    let got = parse_files(&pods).unwrap();
+    assert!(!got.mixed && !got.times_unclear, "{:?}", got.warnings);
+    assert!(got.wall_s.is_some());
+    // Rotated files of one JVM without any clock, in the wrong order.
+    let part = |ids: std::ops::Range<u32>| -> String {
+        ids.map(|id| format!("[info][gc] GC({id}) {YOUNG}\n"))
+            .collect()
+    };
+    let (first, second, third) = (part(0..10), part(10..20), part(20..30));
+    let rotated = write(
+        &dir,
+        &[
+            ("gc.log.0", first.as_bytes()),
+            ("gc.log.1", second.as_bytes()),
+            ("gc.log.2", third.as_bytes()),
+        ],
+    );
+    for order in [[1, 0, 2], [0, 2, 1], [2, 1, 0]] {
+        let got = parse_files(&order.map(|at| rotated[at].clone())).unwrap();
+        assert!(
+            !got.mixed && !got.times_unclear,
+            "{order:?}: {:?}",
+            got.warnings
+        );
+    }
+}
+
+#[test]
+fn a_file_cut_in_the_middle_is_not_a_mix() {
+    let all = interleaved("both", &[0.0], 90);
+    let lines: Vec<&str> = all.split_inclusive('\n').collect();
+    let text = [&lines[..30], &lines[60..]].concat().concat();
+    let got = log(&format!("{BANNER}{text}"));
+    assert!(!got.mixed && !got.times_unclear);
+    assert!(got.wall_s.is_some());
+}
+
+#[test]
+fn one_return_to_an_earlier_run_leaves_the_run_time_unknown() {
+    // One JVM, and another whose whole output lies in the middle of it.
+    let first = interleaved("uptime", &[0.0], 20);
+    let lines: Vec<&str> = first.split_inclusive('\n').collect();
+    let second = interleaved("uptime", &[0.0], 3);
+    let text = [lines[..10].concat(), second, lines[10..].concat()].concat();
+    let got = log(&format!("{BANNER}{text}"));
+    assert!(!got.mixed);
+    assert!(got.times_unclear);
+    assert_eq!(got.wall_s, None);
+    assert!(
+        got.warnings
+            .iter()
+            .any(|w| w.contains("run time is not known")),
+        "{:?}",
+        got.warnings
+    );
+}
+
+#[test]
+fn wall_time_and_uptime_together_tell_two_jvms_with_the_same_ids_apart() {
+    // The second JVM starts 3 s later and ends after two collections, so that the ids of the
+    // first one seem to go on from it.
+    let line = |wall: f64, uptime: f64, id: u32| {
+        format!("[2026-12-25T10:00:{wall:06.3}+0000][{uptime:.3}s][info][gc] GC({id}) {YOUNG}\n")
+    };
+    let text = [
+        line(0.5, 0.5, 0),
+        line(1.4, 1.4, 1),
+        line(3.5, 0.5, 0),
+        line(4.4, 1.4, 1),
+        line(7.0, 7.0, 2),
+        line(13.0, 13.0, 3),
+    ]
+    .concat();
+    let got = log(&format!("{BANNER}{text}"));
+    assert!(got.times_unclear && !got.mixed);
+    assert_eq!(got.wall_s, None);
+}

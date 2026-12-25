@@ -45,6 +45,8 @@ pub struct Summary {
     #[serde(skip)]
     pub mixed: bool,
     #[serde(skip)]
+    pub times_unclear: bool,
+    #[serde(skip)]
     pub cut_off: bool,
     pub full_gcs: usize,
     /// Pauses by cause, by total time, largest first.
@@ -68,6 +70,16 @@ pub struct Summary {
 }
 
 impl Summary {
+    /// Why there is no run time although the log has times.
+    pub(crate) fn why_no_run_time(&self) -> Option<&'static str> {
+        if self.mixed {
+            Some("lines of several JVMs are mixed in this log")
+        } else {
+            self.times_unclear
+                .then_some("the order of the JVM runs in this log is not clear")
+        }
+    }
+
     /// Why pauses are missing from the numbers, if some are known to be.
     pub fn missing_pauses(&self) -> Option<String> {
         if let Some(last) = self.unfinished.last() {
@@ -136,6 +148,7 @@ pub fn summarize(log: &Log) -> Summary {
         pauses,
         may_have_gc: log.may_have_gc,
         mixed: log.mixed,
+        times_unclear: log.times_unclear,
         cut_off: log.cut_off,
         full_gcs,
         by_cause,
@@ -272,6 +285,7 @@ mod tests {
             unfinished: Vec::new(),
             may_have_gc: false,
             mixed: false,
+            times_unclear: false,
             cut_off: false,
             warnings: Vec::new(),
             max_heap_kb: vec![None],

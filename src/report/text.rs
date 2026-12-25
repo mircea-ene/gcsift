@@ -15,7 +15,6 @@ pub(crate) const NEEDS_UPTIME: &str =
     "add the uptime decorator: -Xlog:gc*:file=gc.log:time,uptime,level,tags";
 const NEEDS_SAFEPOINT: &str = "add safepoint: -Xlog:gc*,safepoint:file=gc.log";
 const NEEDS_START: &str = "-Xlog:gc* logs it at startup from JDK 17 on";
-pub(crate) const MIXED: &str = "lines of several JVMs are mixed in this log";
 const NEEDS_PAUSES: &str = "no pauses in this log, -Xlog:gc* logs all of them";
 
 /// The report for a terminal.
@@ -122,8 +121,9 @@ fn summary(s: &Summary) -> Vec<(&'static str, String)> {
     let or_missing = |value: Option<String>, why: &str| {
         value.unwrap_or_else(|| format!("not available ({why})"))
     };
+    let why_no_time = s.why_no_run_time();
     let no_rate = match s.wall_s {
-        _ if s.mixed => MIXED,
+        _ if why_no_time.is_some() => why_no_time.unwrap_or_default(),
         None => NEEDS_UPTIME,
         Some(0.0) => "all lines have the same time",
         Some(_) if s.pauses.is_none() => NEEDS_PAUSES,
@@ -151,10 +151,7 @@ fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         ),
         (
             "Run time",
-            or_missing(
-                s.wall_s.map(span),
-                if s.mixed { MIXED } else { NEEDS_UPTIME },
-            ),
+            or_missing(s.wall_s.map(span), why_no_time.unwrap_or(NEEDS_UPTIME)),
         ),
         (
             "Throughput",

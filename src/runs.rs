@@ -1,5 +1,6 @@
 //! One JVM lifetime within a log: its clocks, its GC ids, and where the next one begins.
 
+use crate::collector::looks_timed;
 use crate::line::Line;
 
 /// How far uptime may step back within one run. Threads stamp a line before they get to write
@@ -14,6 +15,16 @@ pub(crate) const MAX_JITTER_S: f64 = 0.1;
 /// The one exception is Serial, which can nest a full GC inside a young one.
 const MAX_PAUSE_ID_STEP: u64 = 1;
 
+/// How far the GC id of a whole collection is above the one before it: a concurrent cycle takes
+/// an id in between.
+const MAX_NEXT_PAUSE_ID_STEP: u64 = 2;
+
+/// How many recent sequences of GC ids are kept, which is one for each JVM in a mixed stream.
+const MAX_SEQUENCES: usize = 8;
+
+/// How far the start time of one JVM, wall time less uptime, may seem to move between two lines.
+const MAX_START_STEP_S: f64 = 1.0;
+
 /// How soon after the last line of one file the next file goes on if it was changed in the middle
 /// of a JVM's startup, which takes a few milliseconds.
 const MAX_STARTUP_STEP_S: f64 = 1.0;
@@ -25,6 +36,65 @@ const WHOLE_PAUSES: [&str; 4] = [
     "Pause Mixed",
     "Pause Initial Mark",
 ];
+
+/// Whether this is the line with the length of a whole collection.
+pub(crate) fn is_whole_pause_end(msg: &str) -> bool {
+    looks_timed(msg) && WHOLE_PAUSES.iter().any(|pause| msg.starts_with(pause))
+}
+
+/// Sequences of rising GC ids within a file, the latest first. One JVM makes one, and once
+/// another has begun, never takes up an old one again. Lines of several JVMs do.
+#[derive(Default)]
+pub(crate) struct Sequences(Vec<Sequence>);
+
+struct Sequence {
+    id: u64,
+    uptime: Option<f64>,
+    wall: Option<f64>,
+}
+
+impl Sequence {
+    fn goes_on_with(&self, next: &Sequence) -> bool {
+        let is_later = |before: Option<f64>, now: Option<f64>| match (before, now) {
+            (Some(before), Some(now)) => now >= before - MAX_JITTER_S,
+            _ => true,
+        };
+        // A JVM's collections never share an id, so an equal one is another JVM's.
+        next.id > self.id
+            && next.id - self.id <= MAX_NEXT_PAUSE_ID_STEP
+            && is_later(self.uptime, next.uptime)
+            && is_later(self.wall, next.wall)
+            && match (self.started(), next.started()) {
+                (Some(before), Some(now)) => (now - before).abs() < MAX_START_STEP_S,
+                _ => true,
+            }
+    }
+
+    /// When its JVM started, which both clocks together tell.
+    fn started(&self) -> Option<f64> {
+        Some(self.wall? - self.uptime?)
+    }
+}
+
+impl Sequences {
+    /// Adds the end of a whole collection. Says whether it takes up a sequence again that another
+    /// one had followed.
+    pub fn add(&mut self, id: u64, l: &Line) -> bool {
+        let next = Sequence {
+            id,
+            uptime: l.uptime,
+            wall: l.wall,
+        };
+        let known = self.0.iter().position(|s| s.goes_on_with(&next));
+        match known {
+            Some(at) => drop(self.0.remove(at)),
+            None => self.0.truncate(MAX_SEQUENCES - 1),
+        }
+        self.0.insert(0, next);
+        // A JVM's first collection continues nothing: in a crash loop every run has one.
+        id > 0 && known.is_some_and(|at| at > 0)
+    }
+}
 
 #[derive(Clone, Copy)]
 pub(crate) struct Span {
