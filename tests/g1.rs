@@ -161,9 +161,10 @@ fn unknown_timed_lines_are_counted() {
 [0.1s][gc] GC(1) Pause Quantum 1.0ms
 [0.1s][gc] GC(1) Pause Remark 5M->5M 1.0ms
 [0.1s][gc] GC(1) Concurrent Daydreaming 1.0ms
+[0.1s][gc] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) -0.5ms
 [0.1s][gc] GC(1) Finalize Marking 1.0ms
 ");
-    assert_eq!((log.events.len(), log.unrecognized), (0, 3));
+    assert_eq!((log.events.len(), log.unrecognized), (0, 4));
 }
 
 #[test]
@@ -294,6 +295,142 @@ fn skips_noise_and_invalid_utf8() {
     );
     let log = parse(raw.as_slice()).unwrap();
     assert_eq!((log.events.len(), log.runs, log.unrecognized), (1, 1, 0));
+}
+
+/// A tagged run with pauses at 10 s and 20 s and `line` between them.
+fn tagged_with(line: &str) -> Log {
+    log(&format!(
+        "\
+[0.005s][info][gc] Using G1
+[10.0s][info][gc] GC(0) Pause Full (System.gc()) 84M->59M(128M) 1.0ms
+{line}
+[20.0s][info][gc] GC(1) Pause Full (System.gc()) 84M->59M(128M) 1.0ms
+"
+    ))
+}
+
+#[test]
+fn application_lines_do_not_touch_runs_or_events() {
+    for line in [
+        "[3ms][http] GET /",
+        "[9000s][http] GET /",
+        "[3ms][info] GET /",
+        "[9000s][info][http] GET /",
+        "[3ms] GET /",
+        "Pause Full 900ms",
+        "[12.0s] Pause Full 900ms",
+        "Concurrent requests took 5ms",
+        "Using Parallel",
+        "Using Epsilon",
+        "[12.0s] Using Parallel",
+        "[12.0s][info] Using G1",
+        "[12.0s][http] Using Serial",
+        "[GC monitor] 3 checks in [5 secs]",
+        "[GC (manual) finished in 3 secs]",
+        "cache: [GC (Allocation Failure) 9K->3K(64K), 0.01 secs]",
+    ] {
+        let log = tagged_with(line);
+        assert_eq!(
+            (log.runs, log.events.len(), log.unrecognized),
+            (1, 2, 0),
+            "{line}"
+        );
+        close(log.wall_s.unwrap(), 19.995);
+    }
+}
+
+#[test]
+fn application_clock_is_ignored_without_decorators_too() {
+    for line in ["[3ms] GET /", "[9000s] GET /", "[12.0s] Using Parallel"] {
+        let log = log(&format!(
+            "\
+[0.005s] Using G1
+[10.0s] GC(0) Pause Full (System.gc()) 84M->59M(128M) 1.0ms
+{line}
+[20.0s] GC(1) Pause Full (System.gc()) 84M->59M(128M) 1.0ms
+[25.005s] Heap
+"
+        ));
+        assert_eq!((log.runs, log.events.len()), (1, 2), "{line}");
+        close(log.wall_s.unwrap(), 25.0);
+    }
+}
+
+#[test]
+fn application_banner_before_the_log_is_ignored() {
+    let gc = "[0.1s][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms\n";
+    for rest in [format!("[0.005s][gc] Using G1\n{gc}"), gc.to_string()] {
+        for line in ["Using Parallel", "Using Epsilon", "[3.0s] Using Serial"] {
+            let log = log(&format!("{line}\n{rest}"));
+            assert_eq!((log.collector, log.runs), (Collector::G1, 1), "{line}");
+        }
+    }
+    let untagged =
+        log("Using Parallel\n[0.005s] Using G1\n[0.105s] GC(0) Pause Remark 5M->5M(9M) 0.1ms\n");
+    assert_eq!(untagged.collector, Collector::G1);
+    close(untagged.wall_s.unwrap(), 0.1);
+}
+
+#[test]
+fn restart_with_other_decorators() {
+    let first = "\
+[0.005s][info][gc] Using G1
+[10.0s][info][gc] GC(0) Pause Full (System.gc()) 84M->59M(128M) 1.0ms
+[10.0s][info][gc] GC(1) To-space exhausted
+";
+    let second = "\
+[0.2s] GC(0) Pause Full (System.gc()) 84M->59M(128M) 1.0ms
+[0.3s] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms
+";
+    for (banner, wall) in [("[0.005s] Using G1\n", 10.29), ("", 10.095)] {
+        let log = log(&format!("{first}{banner}{second}"));
+        let runs: Vec<_> = log.events.iter().map(|e| e.run).collect();
+        assert_eq!((log.runs, runs.as_slice()), (2, [1, 2, 2].as_slice()));
+        assert!(log.events.iter().all(|e| !e.evacuation_failure));
+        close(log.wall_s.unwrap(), wall);
+    }
+}
+
+#[test]
+fn short_runs_are_split_by_their_banner() {
+    // Steps back by less than the tolerance; JDK 25 logs a line before the banner.
+    let run = "\
+[0.006s][info][gc,init] CardTable entry size: 512
+[0.006s][info][gc] Using G1
+[0.036s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 23M->3M(128M) 0.975ms
+";
+    assert_eq!(log(&run.repeat(3)).runs, 3);
+}
+
+#[test]
+fn unparsed_duration_before_the_collector_is_known() {
+    let log = log("\
+[0.1s][gc] GC(1) Pause Full (System.gc()) 9M->3M(64M) -0.5ms
+[0.2s][gc] GC(2) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms
+");
+    assert_eq!((log.events.len(), log.unrecognized), (1, 1));
+}
+
+#[test]
+fn jdk8_output_before_or_after_a_g1_run_is_rejected() {
+    let g1 = "\
+[0.005s][info][gc] Using G1
+[0.1s][info][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms
+";
+    for legacy in [
+        "2.1: [GC pause (G1 Evacuation Pause) (young), 0.01 secs]",
+        "2.1: [GC pause (G1 Evacuation Pause) (young) 2.1: [G1Ergonomics (CSet Construction) start",
+        "2026-12-25T20:56:58.605+0200: 2.1: [Full GC (System.gc()) 10M->5M(20M), 0.01 secs]",
+        "[GC (Allocation Failure)  512K->400K(2048K), 0.0012 secs]",
+        "2.1: [GC (Allocation Failure) [PSYoungGen: 5K->3K(9K)] 5K->3K(9K), 0.01 secs] [Times: user=0.01 sys=0.00, real=0.00 secs] ",
+    ] {
+        for text in [format!("{legacy}\n{g1}"), format!("{g1}{legacy}\n")] {
+            assert!(
+                matches!(parse(text.as_bytes()), Err(Error::LegacyFormat)),
+                "{text}"
+            );
+        }
+    }
 }
 
 #[test]

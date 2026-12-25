@@ -91,7 +91,7 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("the log is empty")]
     Empty,
-    #[error("this is a JDK 8 log; JDK 9+ unified logging (-Xlog:gc*) is required")]
+    #[error("JDK 8 GC output found; JDK 9+ unified logging (-Xlog:gc*) is required")]
     LegacyFormat,
     #[error("no JVM GC logging found")]
     NotGcLog,

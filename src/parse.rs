@@ -45,10 +45,9 @@ struct Reader {
     /// Completed pauses from before the collector was known, with their run.
     held: Vec<(u32, String)>,
     run: Run,
-    /// Whether this JVM prints a level or tags. `None` until its first certain line.
-    decorated: Option<bool>,
+    /// An untagged `Using G1` from before the first line with a GC id.
+    early_banner: Option<String>,
     saw_text: bool,
-    saw_legacy: bool,
 }
 
 /// What has been seen of the current JVM lifetime.
@@ -56,8 +55,8 @@ struct Reader {
 struct Run {
     uptime: Option<Span>,
     wall: Option<Span>,
-    /// A collector banner or a line with a GC id.
-    started: bool,
+    /// Whether this JVM prints GC tags. `None` until its banner or first line with a GC id.
+    tagged: Option<bool>,
 }
 
 #[derive(Clone, Copy)]
@@ -94,9 +93,8 @@ impl Reader {
             parser: None,
             held: Vec::new(),
             run: Run::default(),
-            decorated: None,
+            early_banner: None,
             saw_text: false,
-            saw_legacy: false,
         }
     }
 
@@ -121,23 +119,33 @@ impl Reader {
     fn line(&mut self, raw: &str) -> Result<(), Error> {
         let l = &parse_line(raw);
         self.saw_text |= !l.msg.is_empty();
-        let banner = collector::from_banner(l.msg).transpose()?;
-        self.track_run(l, banner.is_some());
-        if let Some(found) = banner {
-            return self.found_collector(found);
+        if is_jdk8_record(l) {
+            return Err(Error::LegacyFormat);
+        }
+        if collector::from_banner(l.msg).is_some() {
+            return self.maybe_banner(raw, l);
+        }
+        let safepoint = parse_safepoint(l);
+        if l.gc_id.is_some() {
+            self.settle_early_banner(l)?;
+            self.track_run(l);
+            self.run.tagged.get_or_insert(has_gc_tag(l));
+        } else if has_gc_tag(l)
+            || (self.run.tagged == Some(false) && (safepoint.is_some() || l.msg == "Heap"))
+        {
+            self.track_run(l);
         }
         if self.log.jdk.is_none() {
             self.log.jdk = parse_version(l.msg);
         }
-        if let Some(safepoint) = parse_safepoint(l) {
+        if let Some(safepoint) = safepoint {
             self.log.safepoints.push(safepoint);
             return Ok(());
         }
 
         if self.collector.is_none() {
             let Some(found) = collector::from_event(l) else {
-                self.saw_legacy |= l.msg.contains("[GC ") || l.msg.contains("[Full GC");
-                if l.gc_id.is_some() && collector::split_timed(l.msg).is_some() {
+                if l.gc_id.is_some() && collector::looks_timed(l.msg) {
                     self.held.push((self.log.runs, raw.to_string()));
                 }
                 return Ok(());
@@ -147,27 +155,68 @@ impl Reader {
         self.event_line(l)
     }
 
-    /// Starts a new run if this line shows that the JVM restarted, then notes its time.
-    fn track_run(&mut self, l: &Line, banner: bool) {
-        let tagged = l.level.is_some() || l.tags.is_some();
-        let from_gc = banner || l.gc_id.is_some();
-        if from_gc && self.decorated.is_none() {
-            self.decorated = Some(tagged);
+    /// Handles a line reading `Using G1`, which an application may print too.
+    fn maybe_banner(&mut self, raw: &str, l: &Line) -> Result<(), Error> {
+        if has_gc_tag(l) {
+            self.early_banner = None;
+            return self.banner(l);
         }
-        // Application output such as `[3ms] GET /` must not pass for JVM uptime.
-        if !tagged && self.decorated != Some(false) {
-            return;
-        }
+        let Some(tagged) = self.run.tagged else {
+            // Too early to know whether this JVM prints tags. Prefer a line with a clock.
+            let better = match &self.early_banner {
+                Some(seen) => !has_clock(&parse_line(seen)) && has_clock(l),
+                None => true,
+            };
+            if better {
+                self.early_banner = Some(raw.to_string());
+            }
+            return Ok(());
+        };
+        // Mid-run only a restarted JVM logs it, and then uptime has gone back.
+        let restarted = match (l.uptime, self.run.uptime) {
+            (Some(now), Some(seen)) => now < seen.last,
+            (None, None) => !tagged,
+            _ => false,
+        };
+        if restarted { self.banner(l) } else { Ok(()) }
+    }
 
+    /// The first line with a GC id shows whether an untagged banner came from the JVM.
+    fn settle_early_banner(&mut self, l: &Line) -> Result<(), Error> {
+        match self.early_banner.take() {
+            Some(raw) if !has_gc_tag(l) => self.banner(&parse_line(&raw)),
+            _ => Ok(()),
+        }
+    }
+
+    fn banner(&mut self, l: &Line) -> Result<(), Error> {
+        let went_on = matches!((l.uptime, self.run.uptime),
+            (Some(now), Some(seen)) if now >= seen.last);
+        if self.run.tagged.is_some() && !went_on {
+            self.next_run();
+        }
+        self.track_run(l);
+        self.run.tagged.get_or_insert(has_gc_tag(l));
+        match collector::from_banner(l.msg) {
+            Some(found) => self.found_collector(found?),
+            None => Ok(()),
+        }
+    }
+
+    /// Notes the time of a line known to be the JVM's, and starts a new run if uptime went back.
+    fn track_run(&mut self, l: &Line) {
         let stepped_back = matches!((l.uptime, self.run.uptime),
             (Some(now), Some(seen)) if now < seen.last - MAX_JITTER_S);
-        if stepped_back || (banner && self.run.started) {
-            self.end_run();
-            self.log.runs += 1;
+        if stepped_back {
+            self.next_run();
         }
         Span::extend(&mut self.run.uptime, l.uptime);
         Span::extend(&mut self.run.wall, l.wall);
-        self.run.started |= from_gc;
+    }
+
+    fn next_run(&mut self) {
+        self.end_run();
+        self.log.runs += 1;
     }
 
     fn end_run(&mut self) {
@@ -217,6 +266,9 @@ impl Reader {
     }
 
     fn finish(mut self) -> Result<Log, Error> {
+        if let Some(raw) = self.early_banner.take() {
+            self.banner(&parse_line(&raw))?;
+        }
         self.end_run();
         match self.collector {
             Some(collector) => Ok(Log {
@@ -227,9 +279,46 @@ impl Reader {
             None if !self.held.is_empty() => {
                 Err(Error::UnsupportedCollector("not identified".to_string()))
             }
-            None if self.saw_legacy => Err(Error::LegacyFormat),
             None => Err(Error::NotGcLog),
         }
+    }
+}
+
+fn has_clock(l: &Line) -> bool {
+    l.uptime.is_some() || l.wall.is_some()
+}
+
+/// Application output can have brackets too, such as `[3ms][http]`.
+fn has_gc_tag(l: &Line) -> bool {
+    l.tags
+        .is_some_and(|tags| tags.split(',').any(|t| t == "gc" || t == "safepoint"))
+}
+
+/// `2.1: [GC pause (G1 Evacuation Pause) (young), 0.01 secs]`, optionally with a date first or
+/// no time at all. Strict, because one such line rejects the whole input.
+fn is_jdk8_record(l: &Line) -> bool {
+    if l.gc_id.is_some() || l.tags.is_some() || l.level.is_some() || has_clock(l) {
+        return false;
+    }
+    let Some(at) = l.msg.find('[') else {
+        return false;
+    };
+    let (stamp, record) = l.msg.split_at(at);
+    let Some(rest) = record
+        .strip_prefix("[GC ")
+        .or_else(|| record.strip_prefix("[Full GC "))
+    else {
+        return false;
+    };
+    let is_stamp = stamp.ends_with(": ")
+        && stamp.starts_with(|c: char| c.is_ascii_digit())
+        && stamp
+            .bytes()
+            .all(|b| b.is_ascii_digit() || b" .,:T+-Z".contains(&b));
+    if is_stamp {
+        rest.starts_with(['(', '[']) || rest.starts_with("pause (")
+    } else {
+        stamp.is_empty() && rest.contains("->") && rest.ends_with(" secs]")
     }
 }
 

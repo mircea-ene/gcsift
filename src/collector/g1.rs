@@ -1,6 +1,6 @@
 //! G1. Line formats ported from GCToolKit's `UnifiedG1GCPatterns`.
 
-use super::{CollectorParser, split_group, split_heap, split_timed};
+use super::{CollectorParser, looks_timed, split_group, split_heap, split_timed};
 use crate::line::Line;
 use crate::model::{Event, Heap, Kind, Log};
 
@@ -49,11 +49,16 @@ pub(super) struct G1Parser {
 
 impl CollectorParser for G1Parser {
     fn line(&mut self, l: &Line, out: &mut Log) {
+        // The JVM puts an id on every event; without one it is application output.
+        if l.gc_id.is_none() {
+            return;
+        }
         if l.msg == TO_SPACE_EXHAUSTED {
             self.failed_gc = l.gc_id;
             return;
         }
         let Some((text, duration_ms)) = split_timed(l.msg) else {
+            out.unrecognized += u64::from(looks_timed(l.msg));
             return;
         };
         if is_cycle_phase(text) {
@@ -64,9 +69,7 @@ impl CollectorParser for G1Parser {
             return;
         };
         // A Remark shares the id of the Concurrent Start pause before it.
-        let exhausted = matches!(rule.kind, Kind::Young | Kind::Mixed)
-            && l.gc_id.is_some()
-            && self.failed_gc == l.gc_id;
+        let exhausted = matches!(rule.kind, Kind::Young | Kind::Mixed) && self.failed_gc == l.gc_id;
         if exhausted {
             self.failed_gc = None;
         }

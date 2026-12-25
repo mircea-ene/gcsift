@@ -18,19 +18,21 @@ pub(crate) fn parser_for(collector: Collector) -> Result<Box<dyn CollectorParser
     }
 }
 
-/// Reads the `Using G1` line that every JVM logs once, at startup.
+const BANNERS: [(&str, Option<Collector>); 7] = [
+    ("G1", Some(Collector::G1)),
+    ("Parallel", Some(Collector::Parallel)),
+    ("Serial", Some(Collector::Serial)),
+    ("The Z Garbage Collector", Some(Collector::Zgc)),
+    ("Shenandoah", Some(Collector::Shenandoah)),
+    ("Epsilon", None),
+    ("Concurrent Mark Sweep", None),
+];
+
+/// Reads the `Using G1` line that every JVM logs once, at startup. `None` for any other line.
 pub(crate) fn from_banner(msg: &str) -> Option<Result<Collector, Error>> {
-    Some(Ok(match msg.strip_prefix("Using ")? {
-        "G1" => Collector::G1,
-        "Parallel" => Collector::Parallel,
-        "Serial" => Collector::Serial,
-        "The Z Garbage Collector" => Collector::Zgc,
-        "Shenandoah" => Collector::Shenandoah,
-        name @ ("Epsilon" | "Concurrent Mark Sweep") => {
-            return Some(Err(Error::UnsupportedCollector(name.to_string())));
-        }
-        _ => return None,
-    }))
+    let name = msg.strip_prefix("Using ")?;
+    let (_, collector) = BANNERS.iter().find(|(known, _)| *known == name)?;
+    Some(collector.ok_or_else(|| Error::UnsupportedCollector(name.to_string())))
 }
 
 /// Recognizes a collector by text no other collector logs, for files that lost their first lines.
@@ -39,9 +41,14 @@ pub(crate) fn from_event(l: &Line) -> Option<Collector> {
     g1::is_g1_only(l.msg).then_some(Collector::G1)
 }
 
+/// Whether this claims to be a completed pause or concurrent phase.
+pub(crate) fn looks_timed(msg: &str) -> bool {
+    (msg.starts_with("Pause") || msg.starts_with("Concurrent")) && msg.ends_with("ms")
+}
+
 /// Splits a completed `Pause ... 0.5ms` or `Concurrent ... 5.1ms` message into text and duration.
-pub(crate) fn split_timed(msg: &str) -> Option<(&str, f64)> {
-    if !(msg.starts_with("Pause") || msg.starts_with("Concurrent")) {
+fn split_timed(msg: &str) -> Option<(&str, f64)> {
+    if !looks_timed(msg) {
         return None;
     }
     let (text, duration) = msg.strip_suffix("ms")?.trim_end().rsplit_once(' ')?;
