@@ -55,6 +55,17 @@ pub struct Heap {
     pub total_kb: Option<u64>,
 }
 
+/// Why some objects stayed where they were in an evacuation.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EvacuationFailure {
+    /// No free memory to move them to, or no reason given, as before JDK 22.
+    Space,
+    /// Native code was using an object in their region.
+    Pinned,
+    Both,
+}
+
 /// One completed pause or concurrent cycle.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
@@ -69,7 +80,7 @@ pub struct Event {
     pub cause: Option<String>,
     pub duration_ms: f64,
     pub heap: Option<Heap>,
-    pub evacuation_failure: bool,
+    pub evacuation_failure: Option<EvacuationFailure>,
 }
 
 impl Event {
@@ -103,8 +114,8 @@ pub struct Log {
     pub unrecognized: u64,
     /// Doubts about the input, as plain sentences for the user.
     pub warnings: Vec<String>,
-    /// Largest `Heap Max Capacity` of any run. `None` if no run logged one.
-    pub max_heap_kb: Option<u64>,
+    /// `Heap Max Capacity` of each run, in order. `None` for a run that did not log it.
+    pub max_heap_kb: Vec<Option<u64>>,
 }
 
 #[derive(Debug, thiserror::Error)]

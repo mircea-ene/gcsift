@@ -1,4 +1,5 @@
 use gcsift::findings::{Finding, Severity, find};
+use gcsift::model::Collector;
 use gcsift::parse::parse;
 use gcsift::stats::summarize;
 
@@ -62,7 +63,14 @@ fn full_gcs_for_lack_of_room_are_one_critical_finding() {
             "G1 Humongous Allocation (1)",
         ],
     );
-    has(&f.advice, &["-Xmx", "-XX:InitiatingHeapOccupancyPercent"]);
+    has(
+        &f.advice,
+        &[
+            "-Xmx",
+            "-XX:-G1UseAdaptiveIHOP",
+            "-XX:InitiatingHeapOccupancyPercent",
+        ],
+    );
 }
 
 #[test]
@@ -73,46 +81,87 @@ fn a_full_gc_without_a_logged_cause_is_critical() {
     has(&f.evidence, &["no cause"]);
 }
 
-#[test]
-fn one_metaspace_full_gc_is_a_note_without_heap_advice() {
-    let f = only(findings(&[
-        "Pause Full (Metadata GC Threshold) 45M->20M(256M) 10.000ms",
-    ]));
-    assert_eq!(f.severity, Severity::Info);
-    has(&f.title, &["metaspace"]);
-    has(&f.advice, &["-XX:MetaspaceSize", "-XX:MaxMetaspaceSize"]);
-    assert!(!f.advice.contains("-Xmx"), "{}", f.advice);
+/// Findings as another collector would get them. Its parser comes later, so G1's is used.
+fn findings_with(collector: Collector, text: &str) -> Vec<Finding> {
+    let mut log = parse(text.as_bytes()).expect("log should parse");
+    log.collector = collector;
+    find(&log, &summarize(&log))
+}
+
+const GENERATIONAL: [Collector; 2] = [Collector::Parallel, Collector::Serial];
+
+/// A run with one metaspace full GC.
+fn metaspace_run(cause: &str) -> String {
+    format!(
+        "[0.000s][info][gc] Using G1\n\
+         [5.000s][info][gc] GC(0) Pause Full ({cause}) 45M->20M(256M) 10.000ms\n"
+    )
 }
 
 #[test]
-fn repeated_metaspace_full_gcs_are_critical_and_hint_at_a_leak() {
-    for second in ["Metadata GC Threshold", "Metadata GC Clear Soft References"] {
-        let f = only(findings(&[
-            "Pause Full (Metadata GC Threshold) 45M->20M(256M) 10.000ms",
-            &format!("Pause Full ({second}) 45M->20M(256M) 10.000ms"),
-        ]));
-        assert_eq!(f.severity, Severity::Critical, "{second}");
-        has(&f.title, &["2 full GCs"]);
-        has(&f.advice, &["class loader leak", "-XX:MaxMetaspaceSize"]);
+fn one_metaspace_full_gc_per_run_is_normal_for_parallel_and_serial() {
+    for collector in GENERATIONAL {
+        for runs in [1, 2] {
+            let text = metaspace_run("Metadata GC Threshold").repeat(runs);
+            let f = only(findings_with(collector, &text));
+            assert_eq!(f.severity, Severity::Info);
+            has(&f.title, &["metaspace"]);
+            has(&f.advice, &["-XX:MetaspaceSize", "-XX:MaxMetaspaceSize"]);
+            assert!(!f.advice.contains("-Xmx"), "{}", f.advice);
+        }
+    }
+}
+
+#[test]
+fn repeated_metaspace_full_gcs_are_critical_for_parallel_and_serial() {
+    let second =
+        "[9.000s][info][gc] GC(1) Pause Full (Metadata GC Threshold) 45M->20M(256M) 10.000ms\n";
+    for collector in GENERATIONAL {
+        for text in [
+            metaspace_run("Metadata GC Threshold") + second,
+            metaspace_run("Metadata GC Clear Soft References"),
+        ] {
+            let f = only(findings_with(collector, &text));
+            assert_eq!(f.severity, Severity::Critical);
+            has(&f.advice, &["class loader leak", "-XX:MaxMetaspaceSize"]);
+            assert!(!f.advice.contains("-Xmx"), "{}", f.advice);
+        }
+    }
+}
+
+#[test]
+fn a_metaspace_full_gc_of_g1_means_that_the_limit_was_reached() {
+    let full = "Pause Full (Metadata GC Threshold) 45M->20M(256M) 10.000ms";
+    let last = "Pause Full (Metadata GC Clear Soft References) 45M->20M(256M) 10.000ms";
+    for (messages, severity) in [
+        (vec![full], Severity::Warning),
+        (vec![full, full], Severity::Critical),
+        (vec![last], Severity::Critical),
+    ] {
+        let f = only(findings(&messages));
+        assert_eq!(f.severity, severity, "{messages:?}");
+        has(&f.evidence, &["limit", "OutOfMemoryError: Metaspace"]);
+        has(
+            &f.advice,
+            &[
+                "-XX:MaxMetaspaceSize",
+                "-XX:CompressedClassSpaceSize",
+                "class loader leak",
+            ],
+        );
+        assert!(!f.advice.contains("-XX:MetaspaceSize"), "{}", f.advice);
         assert!(!f.advice.contains("-Xmx"), "{}", f.advice);
     }
 }
 
 #[test]
-fn one_metaspace_full_gc_in_each_run_is_still_a_note() {
-    let run = "\
-[0.000s][info][gc] Using G1
-[5.000s][info][gc] GC(0) Pause Full (Metadata GC Threshold) 45M->20M(256M) 10.000ms
-";
-    assert_eq!(only(findings_of(&run.repeat(2))).severity, Severity::Info);
-}
-
-#[test]
-fn a_metaspace_full_gc_that_clears_soft_references_is_critical() {
+fn periodic_full_gcs_are_a_note() {
     let f = only(findings(&[
-        "Pause Full (Metadata GC Clear Soft References) 45M->20M(256M) 10.000ms",
+        "Pause Full (G1 Periodic Collection) 60M->6M(64M) 10.000ms",
     ]));
-    assert_eq!(f.severity, Severity::Critical);
+    assert_eq!(f.severity, Severity::Info);
+    has(&f.advice, &["G1PeriodicGCInterval"]);
+    assert!(!f.advice.contains("-Xmx"), "{}", f.advice);
 }
 
 #[test]
@@ -200,13 +249,84 @@ fn extreme_heap_sizes_do_no_harm() {
 }
 
 #[test]
-fn evacuation_failures_are_a_warning() {
-    let failed = "Pause Young (Normal) (Evacuation Failure: Allocation) (G1 Evacuation Pause) \
-                  60M->6M(64M) 1.000ms";
-    let f = only(findings(&[HEALTHY, failed, failed]));
+fn the_heap_limit_is_that_of_each_run() {
+    let run = |max: &str, pause: &str| {
+        format!(
+            "[0.000s][info][gc] Using G1\n{max}[9.000s][info][gc] GC(0) Pause {pause} 1.000ms\n"
+        )
+    };
+    let max = |size: &str| format!("[0.001s][info][gc,init] Heap Max Capacity: {size}\n");
+    let large = "Young (Normal) (G1 Evacuation Pause) 1020M->100M(8192M)";
+    let full = "Full (System.gc()) 1020M->1000M(1024M)";
+    // With stated maximums, and with only the committed sizes.
+    for (large_max, small_max, limit) in [
+        (max("8G"), max("1G"), "maximum"),
+        (String::new(), String::new(), "committed"),
+    ] {
+        let (a, b) = (run(&large_max, large), run(&small_max, full));
+        for (text, number) in [(format!("{a}{b}"), 2), (format!("{b}{a}"), 1)] {
+            let found = findings_of(&text);
+            let f = found.iter().find(|f| f.title.contains("nearly full"));
+            let f = f.unwrap_or_else(|| panic!("{found:#?}"));
+            has(
+                &f.evidence,
+                &[
+                    "1000 MB of 1 GB",
+                    &format!("97.7% of the {limit} heap"),
+                    &format!("in run {number}"),
+                ],
+            );
+        }
+    }
+    // One run states its maximum, the other does not.
+    let mixed = run(&max("8G"), full) + &run("", large);
+    assert!(
+        findings_of(&mixed)
+            .iter()
+            .all(|f| !f.title.contains("nearly full"))
+    );
+}
+
+fn failed(reason: &str) -> String {
+    format!(
+        "Pause Young (Normal) (G1 Evacuation Pause) (Evacuation Failure: {reason}) \
+         60M->6M(64M) 1.000ms"
+    )
+}
+
+#[test]
+fn evacuation_failures_for_lack_of_space_are_a_warning() {
+    for reason in ["Allocation", "Allocation / Pinned"] {
+        let failed = failed(reason);
+        let f = only(findings(&[HEALTHY, &failed, &failed]));
+        assert_eq!(f.severity, Severity::Warning);
+        has(&f.evidence, &["2 of 3"]);
+        has(&f.advice, &["-Xmx", "-XX:G1ReservePercent"]);
+    }
+    // JDK 17 gives no reason, on a line of its own.
+    let f = only(findings_of(&format!(
+        "[0.000s][info][gc] Using G1\n[1.000s][info][gc] GC(0) To-space exhausted\n\
+         [1.000s][info][gc] GC(0) {HEALTHY}\n"
+    )));
     assert_eq!(f.severity, Severity::Warning);
-    has(&f.evidence, &["2 of 3"]);
-    has(&f.advice, &["-Xmx", "-XX:G1ReservePercent"]);
+}
+
+#[test]
+fn pinned_regions_are_a_note_without_heap_advice() {
+    let pinned = failed("Pinned");
+    let f = only(findings(&[HEALTHY, &pinned, &pinned]));
+    assert_eq!(f.severity, Severity::Info);
+    has(&f.evidence, &["2 of 3", "native code"]);
+    for flag in ["-Xmx", "-XX:"] {
+        assert!(!f.advice.contains(flag), "{}", f.advice);
+    }
+
+    // Only the pauses that lacked space count for the warning.
+    let found = findings(&[HEALTHY, &pinned, &pinned, &failed("Allocation")]);
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert_eq!(found[0].severity, Severity::Warning);
+    has(&found[0].evidence, &["1 of 4"]);
+    has(&found[1].evidence, &["2 of 4"]);
 }
 
 #[test]
@@ -242,6 +362,77 @@ fn throughput_below_95_percent_is_a_warning() {
     assert_eq!(findings_of(&log("500.000")), []);
 }
 
+/// The advice about throughput for these pauses, `(name and cause, ms)`, in 1 s of run time.
+fn throughput_advice(pauses: &[(&str, u32)]) -> String {
+    let mut text = "[0.000s][info][gc] Using G1\n".to_string();
+    for (id, (pause, ms)) in pauses.iter().enumerate() {
+        let time = f64::from(id as u32 + 1) / pauses.len() as f64;
+        text.push_str(&format!(
+            "[{time:.3}s][info][gc] GC({id}) Pause {pause} 60M->6M(64M) {ms}.000ms\n"
+        ));
+    }
+    let found = findings_of(&text);
+    let f = found.iter().find(|f| f.title.contains("Throughput"));
+    f.unwrap_or_else(|| panic!("{found:#?}")).advice.clone()
+}
+
+#[test]
+fn throughput_advice_fits_the_main_cause() {
+    let young = "Young (Normal) (G1 Evacuation Pause)";
+    for (full, concurrent, name) in [
+        (
+            "Full (Metadata GC Threshold)",
+            "Young (Concurrent Start) (Metadata GC Threshold)",
+            "etaspace",
+        ),
+        (
+            "Full (System.gc())",
+            "Young (Concurrent Start) (System.gc())",
+            "System.gc()",
+        ),
+        (
+            "Full (Heap Dump Initiated GC)",
+            "Young (Concurrent Start) (Diagnostic Command)",
+            "requested from outside",
+        ),
+        (
+            "Full (G1 Periodic Collection)",
+            "Young (Concurrent Start) (G1 Periodic Collection)",
+            "timer",
+        ),
+    ] {
+        // Nothing shows what started the cycle of this Remark, so it does not count.
+        let advice = throughput_advice(&[("Remark", 90), (young, 40), (full, 50)]);
+        has(&advice, &[name, "See the finding"]);
+        assert!(!advice.contains("-Xmx"), "{advice}");
+        // Without a full GC there is no finding to point to.
+        let advice = throughput_advice(&[(young, 40), (concurrent, 50)]);
+        has(&advice, &[name]);
+        assert!(!advice.contains("See the finding"), "{advice}");
+        assert!(!advice.contains("-Xmx"), "{advice}");
+        assert!(!advice.contains("-XX:MetaspaceSize"), "{advice}");
+
+        has(&throughput_advice(&[(young, 60), (full, 50)]), &["-Xmx"]);
+    }
+
+    // Remark and Cleanup belong to the pause that started their cycle.
+    let metaspace = "Young (Concurrent Start) (Metadata GC Threshold)";
+    let cycle = [
+        (young, 40),
+        (metaspace, 10),
+        (young, 1),
+        ("Remark", 30),
+        ("Cleanup", 5),
+    ];
+    has(&throughput_advice(&cycle), &["Metaspace"]);
+
+    // The heap size matters less than the region size here.
+    let humongous = "Young (Concurrent Start) (G1 Humongous Allocation)";
+    let advice = throughput_advice(&[(young, 40), (humongous, 50)]);
+    has(&advice, &["large objects", "-XX:G1HeapRegionSize"]);
+    assert!(!advice.contains("-Xmx"), "{advice}");
+}
+
 #[test]
 fn a_long_time_to_safepoint_is_a_warning() {
     let log = |ns: &str| {
@@ -270,7 +461,7 @@ fn the_most_severe_findings_come_first() {
     let found = findings(&[
         "Pause Strange 1.000ms",
         "Pause Full (System.gc()) 60M->6M(64M) 1.000ms",
-        "Pause Young (Normal) (Evacuation Failure: Pinned) (G1 Evacuation Pause) 60M->6M(64M) 1.0ms",
+        "Pause Young (Normal) (Evacuation Failure: Allocation) (G1 Evacuation Pause) 60M->6M(64M) 1.0ms",
         "Pause Full (G1 Compaction Pause) 60M->60M(64M) 1.000ms",
     ]);
     let severities: Vec<_> = found.iter().map(|f| f.severity).collect();
@@ -281,7 +472,6 @@ fn the_most_severe_findings_come_first() {
 /// Parsers for other collectors come later, so their events are made here.
 #[test]
 fn advice_fits_the_collector() {
-    use gcsift::model::Collector;
     let text = "\
 [0.000s][info][gc] Using G1
 [1.000s][info][gc] GC(0) Pause Full (Allocation Failure) 60M->60M(64M) 900.000ms

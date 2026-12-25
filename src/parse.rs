@@ -82,7 +82,7 @@ impl Reader {
                 safepoints: Vec::new(),
                 unrecognized: 0,
                 warnings: Vec::new(),
-                max_heap_kb: None,
+                max_heap_kb: vec![None],
             },
             collector: None,
             parser: None,
@@ -163,7 +163,10 @@ impl Reader {
             self.log.jdk = parse_version(l.msg);
         }
         if let Some(size) = l.msg.strip_prefix("Heap Max Capacity: ") {
-            self.log.max_heap_kb = self.log.max_heap_kb.max(collector::parse_kb(size));
+            // One entry for each run so far.
+            if let Some(max_kb) = self.log.max_heap_kb.last_mut() {
+                *max_kb = collector::parse_kb(size).max(*max_kb);
+            }
         }
         if let Some(safepoint) = safepoint {
             self.log.safepoints.push(safepoint);
@@ -287,6 +290,7 @@ impl Reader {
         self.finished.push(ended.finish());
         self.parser = None;
         self.log.runs += 1;
+        self.log.max_heap_kb.push(None);
     }
 
     fn found_collector(&mut self, found: Collector) -> Result<(), Error> {

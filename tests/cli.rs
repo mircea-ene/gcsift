@@ -70,6 +70,22 @@ fn output_never_replaces_an_input() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn output_never_replaces_a_hard_link_of_an_input() {
+    let dir = tempfile::tempdir().unwrap();
+    let (log, link) = (dir.path().join("gc.log"), dir.path().join("link.log"));
+    fs::copy(fixture("g1.log"), &log).unwrap();
+    fs::hard_link(&log, &link).unwrap();
+    let (code, _, err) = report(&[&log, Path::new("-o"), &link]);
+    assert_eq!(code, 2);
+    assert!(err.contains("link.log"), "{err}");
+    assert_eq!(
+        fs::read(&log).unwrap(),
+        fs::read(fixture("g1.log")).unwrap()
+    );
+}
+
 #[test]
 fn an_output_that_cannot_be_written_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
@@ -85,6 +101,28 @@ fn a_missing_file_is_named() {
     assert_eq!((code, out.as_str()), (2, ""));
     assert!(err.contains("no-such"), "{err}");
     assert!(!err.contains('\u{1b}'), "{err:?}");
+}
+
+#[test]
+fn usage_errors_have_no_control_characters() {
+    for args in [
+        &["report", "--bad\r\u{1b}[31m\u{9b}2J"][..],
+        &["report", "a.log", "--format", "x\u{9b}2J\r\u{7}"],
+        &["bad\r\u{9b}"],
+    ] {
+        let output = gcsift().args(args).output().unwrap();
+        let err = String::from_utf8(output.stderr).unwrap();
+        assert_eq!(output.status.code(), Some(2));
+        assert!(
+            err.contains("error:") && err.contains("Usage:") || err.contains("--help"),
+            "{err}"
+        );
+        let bad: Vec<char> = err
+            .chars()
+            .filter(|c| c.is_control() && *c != '\n')
+            .collect();
+        assert_eq!(bad, [], "{err:?}");
+    }
 }
 
 #[test]

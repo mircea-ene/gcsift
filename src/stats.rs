@@ -50,7 +50,8 @@ pub struct Summary {
     pub stalls: u64,
     pub unrecognized: u64,
     pub warnings: Vec<String>,
-    pub max_heap_kb: Option<u64>,
+    /// The maximum heap of each run, in order.
+    pub max_heap_kb: Vec<Option<u64>>,
 }
 
 /// The nearest-rank percentile of values in ascending order. `None` if there are none.
@@ -86,7 +87,7 @@ pub fn summarize(log: &Log) -> Summary {
         .collect();
     by_cause.sort_by(|(a, x), (b, y)| y.total_ms.total_cmp(&x.total_ms).then_with(|| a.cmp(b)));
 
-    let wall_s = log.wall_s.filter(|&s| s > 0.0);
+    let wall_s = log.wall_s.filter(|&s| s > time_of_lone_pauses(&log.events));
     let throughput_pct = wall_s.zip(pauses.as_ref()).map(|(wall_s, pauses)| {
         (100.0 * (1.0 - pauses.total_ms / 1000.0 / wall_s)).clamp(0.0, 100.0)
     });
@@ -113,8 +114,21 @@ pub fn summarize(log: &Log) -> Summary {
         stalls: log.stalls,
         unrecognized: log.unrecognized,
         warnings: log.warnings.clone(),
-        max_heap_kb: log.max_heap_kb,
+        max_heap_kb: log.max_heap_kb.clone(),
     }
+}
+
+/// The most run time, in seconds, that a log can have if each run shows only one pause and
+/// nothing around it. Such a log says nothing about the time between pauses.
+fn time_of_lone_pauses(events: &[Event]) -> f64 {
+    /// Timestamps are rounded to milliseconds, at both ends of the pause.
+    const ROUNDING_S: f64 = 0.001 + 1e-9;
+    let mut longest: HashMap<u32, f64> = HashMap::new();
+    for event in events.iter().filter(|e| e.is_pause()) {
+        let longest = longest.entry(event.run).or_default();
+        *longest = longest.max(event.duration_ms);
+    }
+    longest.values().map(|ms| ms / 1000.0 + ROUNDING_S).sum()
 }
 
 /// Writes `{"cause": .., "count": .., ..}` instead of a pair for each cause.
@@ -178,7 +192,7 @@ mod tests {
             cause: None,
             duration_ms,
             heap: None,
-            evacuation_failure: false,
+            evacuation_failure: None,
         }
     }
 
@@ -220,7 +234,7 @@ mod tests {
             safepoints: Vec::new(),
             unrecognized: 0,
             warnings: Vec::new(),
-            max_heap_kb: None,
+            max_heap_kb: vec![None],
         }
     }
 
@@ -281,7 +295,7 @@ mod tests {
 
     #[test]
     fn throughput_never_goes_below_zero() {
-        let s = summarize(&log(Some(1.0), vec![pause(5010.0)]));
+        let s = summarize(&log(Some(4.0), vec![pause(3010.0), pause(2000.0)]));
         assert_eq!(s.throughput_pct, Some(0.0));
     }
 
@@ -470,12 +484,12 @@ mod tests {
         input.stalls = 4;
         input.unrecognized = 5;
         input.warnings = vec!["cut off".to_string()];
-        input.max_heap_kb = Some(1024);
+        input.max_heap_kb = vec![Some(1024), None, None];
         let s = summarize(&input);
         assert_eq!(s.collector, Collector::G1);
         assert_eq!(s.jdk.as_deref(), Some("17.0.7"));
         assert_eq!((s.runs, s.stalls, s.unrecognized), (3, 4, 5));
         assert_eq!(s.warnings, ["cut off"]);
-        assert_eq!(s.max_heap_kb, Some(1024));
+        assert_eq!(s.max_heap_kb, [Some(1024), None, None]);
     }
 }

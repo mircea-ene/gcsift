@@ -165,10 +165,72 @@ fn missing_values_are_not_shown_as_zero() {
         "alloc_mb_per_s",
         "safepoint_total_ms",
         "max_time_to_safepoint_ms",
-        "max_heap_kb",
     ] {
         assert_eq!(summary.get(field), Some(&Value::Null), "{field}");
     }
+    assert_eq!(summary["max_heap_kb"], serde_json::json!([null]));
+}
+
+#[test]
+fn a_log_with_only_one_pause_has_no_rates() {
+    let end = "[100.000s][gc] GC(9) Pause Full (G1 Compaction Pause) 60M->6M(64M) 5.0ms\n";
+    let start = "[99.994s][gc,start] GC(9) Pause Full (G1 Compaction Pause)\n";
+    let restarted = "[7.000s][gc] GC(0) Pause Full (G1 Compaction Pause) 60M->6M(64M) 9.0ms\n";
+    for log in [
+        end.to_string(),
+        format!("{start}{end}"),
+        format!("{end}{restarted}"),
+    ] {
+        let text = text_of(&log);
+        for label in ["Throughput", "Allocation rate"] {
+            let line = line(&text, label);
+            assert!(line.contains("not available"), "{line}");
+        }
+        assert!(!text.contains("0.00%"), "{text}");
+        let summary = &json_of(&log)["summary"];
+        assert_eq!(summary["throughput_pct"], Value::Null, "{log}");
+        assert_eq!(summary["alloc_mb_per_s"], Value::Null, "{log}");
+    }
+    // Two pauses in a row do fill the time.
+    let next = "[100.005s][gc] GC(10) Pause Full (G1 Compaction Pause) 60M->6M(64M) 5.0ms\n";
+    assert!(json_of(&format!("{end}{next}"))["summary"]["throughput_pct"].is_number());
+}
+
+#[test]
+fn different_maximum_heaps_are_all_shown() {
+    let run = |max: &str| {
+        let max = match max {
+            "" => String::new(),
+            max => format!("[0.001s][gc,init] Heap Max Capacity: {max}\n"),
+        };
+        format!(
+            "[0.000s][gc] Using G1\n{max}\
+             [9.000s][gc] GC(0) Pause Young (Normal) (G1 Evacuation Pause) 60M->6M(64M) 1.0ms\n"
+        )
+    };
+    for (runs, shown) in [
+        (vec!["1G"], "1 GB"),
+        (vec!["1G", "1G"], "1 GB"),
+        (
+            vec!["8G", "1G", "2G"],
+            "1 GB to 8 GB, depending on the JVM run",
+        ),
+        (vec!["1G", "", "1G"], "1 GB (not logged in 1 of 3 JVM runs)"),
+    ] {
+        let log: String = runs.iter().map(|max| run(max)).collect();
+        let text = text_of(&log);
+        assert_eq!(
+            line(&text, "Maximum heap")
+                .trim_start_matches("  Maximum heap")
+                .trim(),
+            shown
+        );
+    }
+    let json = json_of(&(run("8G") + &run("")));
+    assert_eq!(
+        json["summary"]["max_heap_kb"],
+        serde_json::json!([8 << 20, null])
+    );
 }
 
 #[test]
@@ -200,7 +262,7 @@ fn the_verdict_follows_the_worst_finding() {
         "{healthy}"
     );
     assert!(!healthy.contains("Findings"), "{healthy}");
-    let warning = pause("Young (Normal) (Evacuation Failure: Pinned)");
+    let warning = pause("Young (Normal) (Evacuation Failure: Allocation)");
     assert!(
         warning.starts_with("GC needs attention: 1 warning."),
         "{warning}"

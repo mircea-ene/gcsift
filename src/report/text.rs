@@ -124,6 +124,7 @@ fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         None => NEEDS_UPTIME,
         Some(0.0) => "all lines have the same time",
         Some(_) if s.pauses.is_none() => NEEDS_PAUSES,
+        Some(_) if s.throughput_pct.is_none() => "the log shows no time besides the pauses",
         Some(_) => "needs two collections with heap sizes in one JVM run",
     };
     let paused_ms = s.pauses.as_ref().map_or(0.0, |p| p.total_ms);
@@ -138,7 +139,7 @@ fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         ("JDK", or_missing(s.jdk.clone(), NEEDS_START)),
         (
             "Maximum heap",
-            or_missing(s.max_heap_kb.map(size), NEEDS_START),
+            or_missing(max_heap(&s.max_heap_kb), NEEDS_START),
         ),
         ("JVM runs", s.runs.to_string()),
         ("Run time", or_missing(s.wall_s.map(span), NEEDS_UPTIME)),
@@ -202,6 +203,29 @@ fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         ));
     }
     rows
+}
+
+/// The maximum heap of all runs, or `None` if no run logged it.
+fn max_heap(runs: &[Option<u64>]) -> Option<String> {
+    let known = || runs.iter().flatten().copied();
+    let (least, most) = (known().min()?, known().max()?);
+    let mut text = if least == most {
+        size(most)
+    } else {
+        format!(
+            "{} to {}, depending on the JVM run",
+            size(least),
+            size(most)
+        )
+    };
+    let missing = runs.len() - known().count();
+    if missing > 0 {
+        text.push_str(&format!(
+            " (not logged in {missing} of {})",
+            count(runs.len(), "JVM run")
+        ));
+    }
+    Some(text)
 }
 
 fn causes(s: &Summary) -> String {

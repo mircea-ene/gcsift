@@ -55,15 +55,27 @@ enum Format {
 }
 
 fn main() -> ExitCode {
-    let Command::Report(args) = Cli::parse().command;
+    let cli = match Cli::try_parse() {
+        Ok(cli) => cli,
+        Err(e) if e.use_stderr() => return fail(&e.to_string()),
+        // Help or version.
+        Err(e) => e.exit(),
+    };
+    let Command::Report(args) = cli.command;
     match run_report(&args) {
         Ok(()) => ExitCode::SUCCESS,
-        Err(message) => {
-            // Nothing is left to do if standard error is closed too.
-            let _ = writeln!(io::stderr(), "gcsift: {}", report::printable(&message));
-            ExitCode::from(2)
-        }
+        Err(message) => fail(&format!("gcsift: {}", message.replace('\n', " "))),
     }
+}
+
+/// Prints an error, which can quote file names and arguments.
+fn fail(message: &str) -> ExitCode {
+    let mut err = io::stderr().lock();
+    for line in message.lines() {
+        // Nothing is left to do if standard error is closed too.
+        let _ = writeln!(err, "{}", report::printable(line));
+    }
+    ExitCode::from(2)
 }
 
 fn run_report(args: &ReportArgs) -> Result<(), String> {
@@ -93,11 +105,23 @@ fn run_report(args: &ReportArgs) -> Result<(), String> {
 /// Whether `path` is the same file as one of `files`, however it is written.
 fn is_one_of(path: &Path, files: &[PathBuf]) -> bool {
     // A file that does not exist yet cannot be one of them.
-    path.canonicalize().is_ok_and(|path| {
+    identity(path).is_ok_and(|id| {
         files
             .iter()
-            .any(|file| file.canonicalize().is_ok_and(|file| file == path))
+            .any(|file| identity(file).is_ok_and(|other| other == id))
     })
+}
+
+/// Device and inode, which hard links share.
+#[cfg(unix)]
+fn identity(path: &Path) -> io::Result<(u64, u64)> {
+    use std::os::unix::fs::MetadataExt;
+    fs::metadata(path).map(|file| (file.dev(), file.ino()))
+}
+
+#[cfg(not(unix))]
+fn identity(path: &Path) -> io::Result<PathBuf> {
+    path.canonicalize()
 }
 
 fn print(text: &str) -> io::Result<()> {

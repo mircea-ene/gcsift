@@ -2,7 +2,7 @@
 
 use super::{CollectorParser, looks_timed, split_group, split_heap, split_timed};
 use crate::line::Line;
-use crate::model::{Event, Heap, Kind, Log};
+use crate::model::{EvacuationFailure, Event, Heap, Kind, Log};
 
 const TO_SPACE_EXHAUSTED: &str = "To-space exhausted";
 
@@ -82,7 +82,11 @@ impl CollectorParser for G1Parser {
             cause: rule.cause,
             duration_ms,
             heap: rule.heap,
-            evacuation_failure: rule.evacuation_failure || exhausted,
+            evacuation_failure: if exhausted {
+                Some(EvacuationFailure::Space)
+            } else {
+                rule.evacuation_failure
+            },
         });
     }
 }
@@ -96,13 +100,23 @@ fn is_cycle_phase(text: &str) -> bool {
     CYCLE_PHASES.contains(&phase)
 }
 
+/// Reads what follows `Evacuation Failure`: `: Allocation`, `: Pinned`, `: Allocation / Pinned`
+/// or nothing.
+fn evacuation_failure(reason: &str) -> EvacuationFailure {
+    match (reason.contains("Allocation"), reason.contains("Pinned")) {
+        (false, true) => EvacuationFailure::Pinned,
+        (true, true) => EvacuationFailure::Both,
+        (_, false) => EvacuationFailure::Space,
+    }
+}
+
 /// What the text of a completed event says.
 struct Description {
     kind: Kind,
     name: String,
     cause: Option<String>,
     heap: Option<Heap>,
-    evacuation_failure: bool,
+    evacuation_failure: Option<EvacuationFailure>,
 }
 
 fn classify(text: &str) -> Option<Description> {
@@ -111,7 +125,7 @@ fn classify(text: &str) -> Option<Description> {
         name: text.to_string(),
         cause: None,
         heap: None,
-        evacuation_failure: false,
+        evacuation_failure: None,
     };
     if let Some(cycle) = text.strip_prefix("Concurrent ") {
         return CYCLES.contains(&cycle).then_some(description);
@@ -139,8 +153,8 @@ fn classify(text: &str) -> Option<Description> {
             if group == "Mixed" {
                 description.kind = Kind::Mixed;
             }
-        } else if group.starts_with("Evacuation Failure") {
-            description.evacuation_failure = true;
+        } else if let Some(reason) = group.strip_prefix("Evacuation Failure") {
+            description.evacuation_failure = Some(evacuation_failure(reason));
         } else {
             description.cause = Some(group.to_string());
         }

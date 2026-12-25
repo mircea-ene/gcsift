@@ -469,7 +469,7 @@ fn heap_sizes_in_bytes() {
 }
 
 #[test]
-fn largest_max_heap_of_all_runs() {
+fn max_heap_of_each_run() {
     let run = |heap: &str| {
         format!(
             "[0.005s][info][gc] Using G1\n[0.005s][info][gc,init] Heap Max Capacity: {heap}\n\
@@ -477,12 +477,12 @@ fn largest_max_heap_of_all_runs() {
         )
     };
     assert_eq!(
-        log(&(run("128M") + &run("2G") + &run("512M"))).max_heap_kb,
-        Some(2 << 20)
+        log(&(run("128M") + &run("2G") + &run("?"))).max_heap_kb,
+        [Some(128 << 10), Some(2 << 20), None]
     );
     let untagged = log("[0.005s] Using G1\n[0.005s] Heap Max Capacity: 128M\n");
-    assert_eq!(untagged.max_heap_kb, Some(128 << 10));
-    assert_eq!(log("[0.005s][gc] Using G1\n").max_heap_kb, None);
+    assert_eq!(untagged.max_heap_kb, [Some(128 << 10)]);
+    assert_eq!(log("[0.005s][gc] Using G1\n").max_heap_kb, [None]);
 }
 
 // Runs and their clocks

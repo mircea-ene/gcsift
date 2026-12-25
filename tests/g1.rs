@@ -1,7 +1,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use gcsift::model::{Collector, Error, Event, Heap, Kind, Log};
+use gcsift::model::{Collector, Error, EvacuationFailure, Event, Heap, Kind, Log};
 use gcsift::parse::{parse, parse_files};
 
 const FIXTURES: [&str; 5] = [
@@ -177,17 +177,22 @@ fn evacuation_failure() {
 [0.2s][gc] GC(5) Pause Remark 5M->5M(9M) 0.1ms
 [0.3s][gc] GC(6) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms
 ");
-    let failed: Vec<bool> = old.events.iter().map(|e| e.evacuation_failure).collect();
-    assert_eq!(failed, [false, true, false, false]);
+    let failed: Vec<_> = old.events.iter().map(|e| e.evacuation_failure).collect();
+    assert_eq!(failed, [None, Some(EvacuationFailure::Space), None, None]);
 
-    for reason in [
-        "Evacuation Failure: Allocation",
-        "Evacuation Failure: Pinned",
+    for (reason, failure) in [
+        ("Evacuation Failure: Allocation", EvacuationFailure::Space),
+        ("Evacuation Failure: Pinned", EvacuationFailure::Pinned),
+        (
+            "Evacuation Failure: Allocation / Pinned",
+            EvacuationFailure::Both,
+        ),
+        ("Evacuation Failure", EvacuationFailure::Space),
     ] {
         let new = event(&format!(
             "Pause Young (Normal) (G1 Evacuation Pause) ({reason}) 9M->3M(64M) 0.5ms"
         ));
-        assert!(new.evacuation_failure);
+        assert_eq!(new.evacuation_failure, Some(failure));
         assert_eq!(new.name, "Pause Young (Normal)");
         assert_eq!(new.cause.as_deref(), Some("G1 Evacuation Pause"));
     }
@@ -202,7 +207,7 @@ fn evacuation_failure_stays_in_its_run() {
 [0.2s][gc] GC(5) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms
 ");
     assert_eq!(log.runs, 2);
-    assert!(!log.events[0].evacuation_failure);
+    assert_eq!(log.events[0].evacuation_failure, None);
 }
 
 #[test]
@@ -386,7 +391,7 @@ fn restart_with_other_decorators() {
         let log = log(&format!("{first}{banner}{second}"));
         let runs: Vec<_> = log.events.iter().map(|e| e.run).collect();
         assert_eq!((log.runs, runs.as_slice()), (2, [1, 2, 2].as_slice()));
-        assert!(log.events.iter().all(|e| !e.evacuation_failure));
+        assert!(log.events.iter().all(|e| e.evacuation_failure.is_none()));
         close(log.wall_s.unwrap(), wall);
     }
 }
@@ -502,7 +507,10 @@ fn fixtures_match_independent_count() {
             "{name}"
         );
         assert_eq!(
-            log.events.iter().filter(|e| e.evacuation_failure).count(),
+            log.events
+                .iter()
+                .filter(|e| e.evacuation_failure.is_some())
+                .count(),
             failures,
             "{name}"
         );

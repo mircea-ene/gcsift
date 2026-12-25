@@ -2,7 +2,9 @@
 
 use serde::Serialize;
 
-use crate::model::{Collector, Event, Kind, Log};
+use std::collections::{BTreeMap, HashMap};
+
+use crate::model::{Collector, EvacuationFailure, Event, Kind, Log};
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down, size, span};
 
@@ -33,9 +35,10 @@ pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
     let mut found = full_gcs(log);
     let others = [
         heap_after_full_gc(log),
-        evacuation_failures(log),
+        lack_of_space(log),
+        pinned_regions(log),
         humongous_allocations(log),
-        throughput(s),
+        throughput(log, s),
         time_to_safepoint(log),
         unrecognized(s),
     ];
@@ -44,14 +47,16 @@ pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
     found
 }
 
-/// Why the JVM did a full GC, as far as the advice differs.
-#[derive(Clone, Copy, PartialEq)]
+/// What made the JVM collect, as far as the advice differs.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Reason {
     /// Everything that is not one of the others, because it is the one to worry about.
     Heap,
     Metaspace,
     SystemGc,
     Tool,
+    /// The user asked for collections at an interval.
+    Timer,
 }
 
 impl Reason {
@@ -65,6 +70,7 @@ impl Reason {
                 | "Heap Inspection Initiated GC"
                 | "JvmtiEnv ForceGarbageCollection",
             ) => Reason::Tool,
+            Some("G1 Periodic Collection") => Reason::Timer,
             _ => Reason::Heap,
         }
     }
@@ -77,6 +83,7 @@ fn full_gcs(log: &Log) -> Vec<Finding> {
         Reason::Metaspace,
         Reason::SystemGc,
         Reason::Tool,
+        Reason::Timer,
     ]
     .into_iter()
     .filter_map(|reason| {
@@ -94,26 +101,42 @@ fn full_pauses(log: &Log) -> impl Iterator<Item = &Event> {
 
 fn full_gcs_for(reason: Reason, events: &[&Event], collector: Collector) -> Finding {
     let number = count(events.len(), "full GC");
+    // Parallel and Serial do a full GC whenever metaspace has grown past a threshold, so one is
+    // normal. The others grow it without a full GC until they reach the limit.
+    let is_metaspace_limit = reason == Reason::Metaspace
+        && !matches!(collector, Collector::Parallel | Collector::Serial);
     let (severity, title, advice) = match reason {
         Reason::Heap => (
             Severity::Critical,
             format!("{number} stopped the application"),
             match collector {
                 Collector::G1 => {
-                    "Raise -Xmx, or start marking earlier with a lower \
-                     -XX:InitiatingHeapOccupancyPercent."
+                    "Raise -Xmx, or start marking earlier with -XX:-G1UseAdaptiveIHOP and a \
+                     lower -XX:InitiatingHeapOccupancyPercent (default 45)."
                 }
                 _ => "Raise -Xmx, or reduce how much the application keeps in memory.",
             },
         ),
         Reason::Metaspace => {
             let title = format!("{number} to free metaspace");
-            // The JVM does one when metaspace first grows past its initial limit.
             let is_repeated = events.windows(2).any(|pair| pair[0].run == pair[1].run);
             let is_last_resort = events
                 .iter()
                 .any(|e| e.cause.as_deref() == Some(METASPACE_LAST_RESORT));
-            if is_repeated || is_last_resort {
+            let is_severe = is_repeated || is_last_resort;
+            if is_metaspace_limit {
+                (
+                    if is_severe {
+                        Severity::Critical
+                    } else {
+                        Severity::Warning
+                    },
+                    title,
+                    "Raise -XX:MaxMetaspaceSize, or -XX:CompressedClassSpaceSize if the class \
+                     space is what is full. If metaspace keeps growing, look for a class loader \
+                     leak.",
+                )
+            } else if is_severe {
                 (
                     Severity::Critical,
                     title,
@@ -146,6 +169,12 @@ fn full_gcs_for(reason: Reason, events: &[&Event], collector: Collector) -> Find
             "A tool such as jcmd, jmap or a profiler asked for it. If you did not expect this, \
              check scripts and monitoring agents.",
         ),
+        Reason::Timer => (
+            Severity::Info,
+            format!("{number} started by a timer"),
+            "-XX:G1PeriodicGCInterval asks for these. Raise it, or remove \
+             -XX:-G1PeriodicGCInvokesConcurrent to collect without a long pause.",
+        ),
     };
     let total: f64 = events.iter().map(|e| e.duration_ms).sum();
     let longest = events.iter().map(|e| e.duration_ms).fold(0.0, f64::max);
@@ -158,14 +187,20 @@ fn full_gcs_for(reason: Reason, events: &[&Event], collector: Collector) -> Find
             millis(longest)
         )
     };
+    let mut evidence = match reason {
+        // The title says it already.
+        Reason::SystemGc => length,
+        _ => format!("{length} {}", causes(events)),
+    };
+    if is_metaspace_limit {
+        evidence.push_str(
+            " The metaspace limit was reached, so OutOfMemoryError: Metaspace may follow.",
+        );
+    }
     Finding {
         severity,
         title,
-        evidence: match reason {
-            // The title says it already.
-            Reason::SystemGc => length,
-            _ => format!("{length} {}", causes(events)),
-        },
+        evidence,
         advice: advice.to_string(),
     }
 }
@@ -197,51 +232,86 @@ fn causes(events: &[&Event]) -> String {
     format!("Causes: {}{rest}.", shown.join(", "))
 }
 
+/// How full a full GC left the heap of its run.
+struct Remainder {
+    run: u32,
+    after_kb: u64,
+    limit_kb: u64,
+    /// Whether the limit is the maximum heap, not just the largest one seen.
+    is_maximum: bool,
+}
+
+impl Remainder {
+    fn percent(&self) -> f64 {
+        100.0 * self.after_kb as f64 / self.limit_kb as f64
+    }
+
+    fn is_nearly_full(&self) -> bool {
+        self.limit_kb > 0 && u128::from(self.after_kb) * 100 > u128::from(self.limit_kb) * 80
+    }
+}
+
 fn heap_after_full_gc(log: &Log) -> Option<Finding> {
-    // A heap that can still grow is often nearly full of what is committed at the moment.
-    let (limit_kb, limit) = match log.max_heap_kb {
-        Some(kb) => (kb, "maximum"),
-        None => {
-            let totals = log.events.iter().filter_map(|e| e.heap?.total_kb);
-            (totals.max()?, "committed")
-        }
-    };
-    let left: Vec<u64> = full_pauses(log)
-        .filter_map(|e| Some(e.heap?.after_kb))
-        .collect();
-    let is_nearly_full = |kb: u64| limit_kb > 0 && u128::from(kb) * 100 > u128::from(limit_kb) * 80;
-    let nearly_full = left.iter().filter(|&&kb| is_nearly_full(kb)).count();
-    let most_kb = left
+    // A heap that can still grow is often nearly full of what is committed at the moment, so
+    // without a maximum, the largest size that the run reached has to do.
+    let mut committed: HashMap<u32, u64> = HashMap::new();
+    for (run, kb) in log
+        .events
         .iter()
-        .copied()
-        .max()
-        .filter(|&kb| is_nearly_full(kb))?;
+        .filter_map(|e| Some((e.run, e.heap?.total_kb?)))
+    {
+        let most = committed.entry(run).or_default();
+        *most = kb.max(*most);
+    }
+    let left: Vec<Remainder> = full_pauses(log)
+        .filter_map(|e| {
+            let maximum_kb = log.max_heap_kb.get(e.run as usize - 1).copied().flatten();
+            Some(Remainder {
+                run: e.run,
+                after_kb: e.heap?.after_kb,
+                limit_kb: maximum_kb.or_else(|| committed.get(&e.run).copied())?,
+                is_maximum: maximum_kb.is_some(),
+            })
+        })
+        .collect();
+    let nearly_full = || left.iter().filter(|r| r.is_nearly_full());
+    let worst = nearly_full().max_by(|a, b| a.percent().total_cmp(&b.percent()))?;
+    let place = if log.runs > 1 {
+        format!(" in run {}", worst.run)
+    } else {
+        String::new()
+    };
     Some(Finding {
         severity: Severity::Critical,
         title: "The heap stays nearly full after a full GC".to_string(),
         evidence: format!(
-            "{nearly_full} of {} left it over 80% full. At worst, {} of {} were still in use, \
-             {:.1}% of the {limit} heap.",
+            "{} of {} left it over 80% full. At worst, {} of {} were still in use{place}, \
+             {:.1}% of the {} heap.",
+            nearly_full().count(),
             count(left.len(), "full GC"),
-            size(most_kb),
-            size(limit_kb),
-            100.0 * most_kb as f64 / limit_kb as f64,
+            size(worst.after_kb),
+            size(worst.limit_kb),
+            worst.percent(),
+            if worst.is_maximum {
+                "maximum"
+            } else {
+                "committed"
+            },
         ),
         advice: "Live data nearly fills the heap. Raise -Xmx, or look for a leak in a heap dump."
             .to_string(),
     })
 }
 
-fn evacuation_failures(log: &Log) -> Option<Finding> {
-    let failed = log.events.iter().filter(|e| e.evacuation_failure).count();
-    let collections = log.events.iter().filter(|e| is_collection(e)).count();
+fn lack_of_space(log: &Log) -> Option<Finding> {
+    let failed = failures(log, |f| f != EvacuationFailure::Pinned);
     (failed > 0).then(|| Finding {
         severity: Severity::Warning,
         title: count(failed, "evacuation failure"),
         evidence: format!(
-            "In {failed} of {}, some objects could not be moved, usually for lack of free memory. \
-             This makes a pause longer and can lead to a full GC.",
-            count(collections, "collection")
+            "In {failed} of {}, some objects could not be moved for lack of free memory. This \
+             makes a pause longer and can lead to a full GC.",
+            collections(log)
         ),
         advice: match log.collector {
             Collector::G1 => "Raise -Xmx, or -XX:G1ReservePercent (default 10) to keep more free.",
@@ -249,6 +319,33 @@ fn evacuation_failures(log: &Log) -> Option<Finding> {
         }
         .to_string(),
     })
+}
+
+fn pinned_regions(log: &Log) -> Option<Finding> {
+    let failed = failures(log, |f| f == EvacuationFailure::Pinned);
+    (failed > 0).then(|| Finding {
+        severity: Severity::Info,
+        title: "Native code kept objects from being moved".to_string(),
+        evidence: format!(
+            "In {failed} of {}, some objects stayed in place because native code was using arrays \
+             next to them, as compression does.",
+            collections(log)
+        ),
+        advice: "Nothing to do if pauses are short enough. This is not a lack of memory, and more \
+                 heap does not prevent it."
+            .to_string(),
+    })
+}
+
+fn failures(log: &Log, is_wanted: impl Fn(EvacuationFailure) -> bool) -> usize {
+    let failures = log.events.iter().filter_map(|e| e.evacuation_failure);
+    failures.filter(|&f| is_wanted(f)).count()
+}
+
+/// `119 collections`
+fn collections(log: &Log) -> String {
+    let number = log.events.iter().filter(|e| is_collection(e)).count();
+    count(number, "collection")
 }
 
 /// Whether this frees memory by itself, unlike Remark and Cleanup, which are steps of a cycle.
@@ -277,7 +374,7 @@ fn humongous_allocations(log: &Log) -> Option<Finding> {
     })
 }
 
-fn throughput(s: &Summary) -> Option<Finding> {
+fn throughput(log: &Log, s: &Summary) -> Option<Finding> {
     // Exactly 95% can come out slightly lower.
     let throughput = s
         .throughput_pct
@@ -291,9 +388,99 @@ fn throughput(s: &Summary) -> Option<Finding> {
             millis(paused_ms),
             span(s.wall_s?)
         ),
-        advice: "Raise the heap size with -Xmx, or reduce allocation in the application."
-            .to_string(),
+        advice: throughput_advice(log),
     })
+}
+
+fn throughput_advice(log: &Log) -> String {
+    let main = main_reason(log);
+    let (cause, full_gcs, otherwise) = match main {
+        MainReason::Humongous => {
+            return "Very large objects are the main cause of these pauses. Raise \
+                    -XX:G1HeapRegionSize, or allocate them in smaller pieces."
+                .to_string();
+        }
+        MainReason::Other(Reason::Heap) => {
+            return "Raise the heap size with -Xmx, or reduce allocation in the application."
+                .to_string();
+        }
+        MainReason::Other(Reason::Metaspace) => (
+            "Metaspace is",
+            "to free metaspace",
+            "Look for code that keeps loading classes, such as generated proxies or scripts.",
+        ),
+        MainReason::Other(Reason::SystemGc) => (
+            "Calls to System.gc() are",
+            "requested by System.gc()",
+            "Find the caller and check whether it needs them.",
+        ),
+        MainReason::Other(Reason::Tool) => (
+            "GCs requested from outside are",
+            "requested from outside",
+            "Check scripts and monitoring agents.",
+        ),
+        MainReason::Other(Reason::Timer) => (
+            "GCs started by a timer are",
+            "started by a timer",
+            "Raise -XX:G1PeriodicGCInterval.",
+        ),
+    };
+    let has_finding = full_pauses(log).any(|e| MainReason::Other(Reason::of(e)) == main);
+    let action = if has_finding {
+        format!("See the finding about full GCs {full_gcs}.")
+    } else {
+        otherwise.to_string()
+    };
+    format!(
+        "{cause} the main cause of these pauses, so more heap alone won't improve throughput \
+         much. {action}"
+    )
+}
+
+/// What most of the pause time goes back to.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MainReason {
+    Humongous,
+    Other(Reason),
+}
+
+impl MainReason {
+    fn of(event: &Event) -> Self {
+        // A full GC for a humongous object is a lack of room first of all.
+        if event.kind != Kind::Full && event.cause.as_deref() == Some(HUMONGOUS) {
+            MainReason::Humongous
+        } else {
+            MainReason::Other(Reason::of(event))
+        }
+    }
+}
+
+fn main_reason(log: &Log) -> MainReason {
+    const HEAP: MainReason = MainReason::Other(Reason::Heap);
+    let mut total_ms: BTreeMap<MainReason, f64> = BTreeMap::new();
+    // The run and reason of the latest pause that started a concurrent cycle.
+    let mut cycle: Option<(u32, MainReason)> = None;
+    for event in log.events.iter().filter(|e| e.is_pause()) {
+        let reason = if matches!(event.kind, Kind::Remark | Kind::Cleanup) {
+            // Steps of a cycle, which log no cause of their own.
+            match cycle {
+                Some((run, reason)) if run == event.run => reason,
+                _ => continue,
+            }
+        } else {
+            MainReason::of(event)
+        };
+        if event.name.contains("(Concurrent Start)") || event.name == "Pause Initial Mark" {
+            cycle = Some((event.run, reason));
+        }
+        *total_ms.entry(reason).or_default() += event.duration_ms;
+    }
+    let heap_ms = total_ms.remove(&HEAP).unwrap_or(0.0);
+    total_ms
+        .into_iter()
+        .max_by(|(_, a), (_, b)| a.total_cmp(b))
+        .filter(|&(_, ms)| ms > heap_ms)
+        .map_or(HEAP, |(reason, _)| reason)
 }
 
 fn time_to_safepoint(log: &Log) -> Option<Finding> {
