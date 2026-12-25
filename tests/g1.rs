@@ -382,7 +382,7 @@ fn restart_with_other_decorators() {
 [0.2s] GC(0) Pause Full (System.gc()) 84M->59M(128M) 1.0ms
 [0.3s] GC(1) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms
 ";
-    for (banner, wall) in [("[0.005s] Using G1\n", 10.29), ("", 10.095)] {
+    for (banner, wall) in [("[0.005s] Using G1\n", 10.29), ("", 10.096)] {
         let log = log(&format!("{first}{banner}{second}"));
         let runs: Vec<_> = log.events.iter().map(|e| e.run).collect();
         assert_eq!((log.runs, runs.as_slice()), (2, [1, 2, 2].as_slice()));
@@ -539,7 +539,8 @@ fn gzip_equals_plain() {
 fn rotated_files_are_one_log() {
     let dir = tempfile::tempdir().unwrap();
     let whole = std::fs::read_to_string(fixture("g1.log")).unwrap();
-    let cut = whole[..whole.len() / 2].rfind('\n').unwrap() + 1;
+    // Not in the middle, where the fixture itself leaves out lines.
+    let cut = whole[..whole.len() / 3].rfind('\n').unwrap() + 1;
     let paths = [dir.path().join("gc.log.0"), dir.path().join("gc.log")];
     std::fs::write(&paths[0], &whole[..cut]).unwrap();
     std::fs::write(&paths[1], &whole[cut..]).unwrap();

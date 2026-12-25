@@ -2,7 +2,7 @@
 
 mod g1;
 
-use crate::line::{Line, parse_decimal};
+use crate::line::{Line, parse_decimal, parse_digits};
 use crate::model::{Collector, Error, Heap, Log};
 
 /// Turns the lines of one JVM run into events. A new run gets a new parser.
@@ -74,7 +74,11 @@ fn parse_heap(text: &str) -> Option<Heap> {
     })
 }
 
-fn parse_kb(size: &str) -> Option<u64> {
+/// `512K`, `23M` or `2G` in KiB; bytes such as `512B` are rounded down.
+pub(crate) fn parse_kb(size: &str) -> Option<u64> {
+    if let Some(bytes) = size.strip_suffix('B') {
+        return Some(parse_digits(bytes)? / 1024);
+    }
     let (number, kb) = if let Some(n) = size.strip_suffix('K') {
         (n, 1)
     } else if let Some(n) = size.strip_suffix('M') {
@@ -82,10 +86,7 @@ fn parse_kb(size: &str) -> Option<u64> {
     } else {
         (size.strip_suffix('G')?, 1 << 20)
     };
-    if !number.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    number.parse::<u64>().ok()?.checked_mul(kb)
+    parse_digits(number)?.checked_mul(kb)
 }
 
 /// Takes one leading `(...)` group off `text`; causes such as `System.gc()` nest parentheses.
@@ -120,6 +121,11 @@ mod tests {
         assert_eq!(
             (heap.before_kb, heap.after_kb, heap.total_kb),
             (1_048_576, 512, Some(2_097_152))
+        );
+        let heap = split_heap("X 2047B->0B(1024B)").1.unwrap();
+        assert_eq!(
+            (heap.before_kb, heap.after_kb, heap.total_kb),
+            (1, 0, Some(1))
         );
         for bad in ["1M->2M", "1M->2M(3M", "1->2(3)", "M->M(M)", "1M->+2M(3M)"] {
             assert_eq!(split_heap(bad), (bad, None));

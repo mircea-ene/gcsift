@@ -1,0 +1,519 @@
+//! What the reader accepts besides one clean log: rotated files, restarts, prefixes, encodings.
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+
+use gcsift::model::{Error, Log};
+use gcsift::parse::{parse, parse_files};
+use tempfile::TempDir;
+
+const YOUNG: &str = "Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms";
+
+fn log(text: &str) -> Log {
+    parse(text.as_bytes()).expect("log should parse")
+}
+
+fn close(actual: f64, expected: f64) {
+    assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
+}
+
+/// Writes `(name, content)` files and returns their paths in the same order.
+fn write(dir: &TempDir, files: &[(&str, &[u8])]) -> Vec<PathBuf> {
+    files
+        .iter()
+        .map(|(name, content)| {
+            let path = dir.path().join(name);
+            std::fs::write(&path, content).unwrap();
+            path
+        })
+        .collect()
+}
+
+fn parse_texts(files: &[(&str, &str)]) -> Log {
+    let dir = tempfile::tempdir().unwrap();
+    let files: Vec<_> = files.iter().map(|(n, t)| (*n, t.as_bytes())).collect();
+    parse_files(&write(&dir, &files)).unwrap()
+}
+
+/// Lines `[<time>s][gc] GC(<id>) <young pause>`.
+fn uptime_lines(events: &[(f64, u64)]) -> String {
+    events
+        .iter()
+        .map(|(time, id)| format!("[{time:.3}s][gc] GC({id}) {YOUNG}\n"))
+        .collect()
+}
+
+/// The same with a wall clock only: `HH:MM:SS` on one day.
+fn wall_lines(events: &[(&str, &str)]) -> String {
+    events
+        .iter()
+        .map(|(time, msg)| format!("[2023-12-06T{time}.000+0000][gc] {msg}\n"))
+        .collect()
+}
+
+fn ids(log: &Log) -> Vec<(u32, u64)> {
+    log.events
+        .iter()
+        .map(|e| (e.run, e.gc_id.unwrap()))
+        .collect()
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+// Rotated files
+
+#[test]
+fn rotated_files_are_read_in_time_order() {
+    let oldest = format!(
+        "[0.005s][gc] Using G1\n{}",
+        uptime_lines(&[(1.0, 0), (9.0, 1)])
+    );
+    let middle = uptime_lines(&[(10.0, 2), (19.0, 3)]);
+    // The first line is stamped just before the last one of the file it follows.
+    let newest = uptime_lines(&[(18.999, 4), (28.005, 5)]);
+    // What a shell makes of `gc.log*`, with the ring wrapped around.
+    let shell = [
+        ("gc.log", newest.as_str()),
+        ("gc.log.0", middle.as_str()),
+        ("gc.log.1", oldest.as_str()),
+    ];
+    let log = parse_texts(&shell);
+    assert_eq!(log.runs, 1);
+    assert_eq!(ids(&log), [(1, 0), (1, 1), (1, 2), (1, 3), (1, 4), (1, 5)]);
+    close(log.wall_s.unwrap(), 28.0);
+    assert_eq!(
+        log.warnings,
+        ["The files were read in time order: gc.log.1, gc.log.0, gc.log."]
+    );
+
+    let ordered = parse_texts(&[shell[2], shell[1], shell[0]]);
+    assert_eq!(ordered.warnings, [""; 0]);
+    assert_eq!(ordered.events, log.events);
+}
+
+#[test]
+fn application_clocks_do_not_order_files() {
+    let old = format!("[900s][http] GET /\n{}", uptime_lines(&[(1.0, 0)]));
+    let new = format!("[1ms] GET /\n{}[2ms] GET /\n", uptime_lines(&[(2.0, 1)]));
+    let log = parse_texts(&[("a", &new), ("b", &old)]);
+    assert_eq!(ids(&log), [(1, 0), (1, 1)]);
+}
+
+#[test]
+fn wall_time_orders_files_of_different_runs() {
+    let line = |wall: &str, uptime: f64, id| {
+        format!("[2023-12-06T{wall}.000+0000][{uptime:.3}s][gc] GC({id}) {YOUNG}\n")
+    };
+    let first = line("07:00:00", 1.0, 0) + &line("07:00:50", 51.0, 1);
+    let second = line("08:00:00", 1.0, 0) + &line("08:00:40", 41.0, 1);
+    let log = parse_texts(&[("gc.log", &second), ("gc.log.0", &first)]);
+    assert_eq!(log.runs, 2);
+    close(log.wall_s.unwrap(), 90.001);
+    assert!(log.events[0].time < log.events[1].time);
+    close(log.events[1].time.unwrap(), 51.0);
+    assert_eq!(log.warnings.len(), 1);
+}
+
+#[test]
+fn overlapping_files_keep_the_given_order() {
+    let long = format!("[0.006s][gc] Using G1\n{}", uptime_lines(&[(90.0, 0)]));
+    let short = format!("[0.005s][gc] Using G1\n{}", uptime_lines(&[(9.0, 0)]));
+    let log = parse_texts(&[("a.log", &long), ("b.log", &short)]);
+    close(log.events[0].time.unwrap(), 90.0);
+    assert_eq!((log.runs, log.warnings.len()), (2, 0));
+}
+
+#[test]
+fn files_that_cannot_be_ordered_are_reported() {
+    // Two JVMs wrote one ring of files, and uptime does not tell them apart.
+    let first = format!("[0.005s][gc] Using G1\n{}", uptime_lines(&[(9.0, 0)]));
+    let second = format!("[0.004s][gc] Using G1\n{}", uptime_lines(&[(5.0, 0)]));
+    let second_end = uptime_lines(&[(6.0, 1)]);
+    let log = parse_texts(&[
+        ("gc.log", &second_end),
+        ("gc.log.0", &first),
+        ("gc.log.1", &second),
+    ]);
+    assert_eq!(log.runs, 3);
+    assert_eq!(
+        log.warnings,
+        ["Run 1 begins at GC(1) without its startup lines. \
+          Earlier collections are missing, or the files are out of order."]
+    );
+}
+
+#[test]
+fn a_just_rotated_empty_file_does_not_prevent_ordering() {
+    let old = uptime_lines(&[(1.0, 0)]);
+    let new = uptime_lines(&[(2.0, 1)]);
+    let log = parse_texts(&[("gc.log", ""), ("gc.log.0", &new), ("gc.log.1", &old)]);
+    assert_eq!(ids(&log), [(1, 0), (1, 1)]);
+
+    let dir = tempfile::tempdir().unwrap();
+    let empty = write(&dir, &[("a", b""), ("b", b"")]);
+    assert!(matches!(parse_files(&empty), Err(Error::Empty)));
+}
+
+#[test]
+fn missing_rotated_file_is_reported() {
+    let first = uptime_lines(&[(1.0, 0), (2.0, 1)]);
+    // A cycle may end under an older id at the start of a file.
+    let end = "[9.0s][gc] GC(1) Concurrent Mark Cycle 5.0ms\n";
+    let gap = parse_texts(&[
+        ("gc.log.0", &first),
+        ("gc.log", &(end.to_string() + &uptime_lines(&[(9.1, 4)]))),
+    ]);
+    assert_eq!(gap.runs, 1);
+    assert_eq!(
+        gap.warnings,
+        ["GC ids jump from 1 to 4 at the start of gc.log. A file may be missing."]
+    );
+    let whole = parse_texts(&[
+        ("gc.log.0", &first),
+        ("gc.log", &(end.to_string() + &uptime_lines(&[(9.1, 2)]))),
+    ]);
+    assert_eq!(whole.warnings, [""; 0]);
+}
+
+#[test]
+fn repeated_path_is_read_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let text = uptime_lines(&[(1.0, 0), (2.0, 1)]);
+    let path = write(&dir, &[("gc.log", text.as_bytes())]).remove(0);
+    // Another spelling of the same path.
+    let again = dir.path().join(".").join("gc.log");
+    let log = parse_files(&[path.clone(), again, path]).unwrap();
+    assert_eq!((log.runs, log.events.len()), (1, 2));
+    assert_eq!(
+        log.warnings,
+        ["gc.log was given more than once. It was read once."]
+    );
+}
+
+// Encodings and archives
+
+#[test]
+fn truncated_gzip_keeps_what_was_read() {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/g1.log");
+    let plain = std::fs::read(fixture).unwrap();
+    let packed = gzip(&plain);
+    let dir = tempfile::tempdir().unwrap();
+    let paths = write(&dir, &[("gc.log.gz", &packed[..packed.len() / 2])]);
+    let log = parse_files(&paths).unwrap();
+    let whole = parse(plain.as_slice()).unwrap();
+    assert!(log.events.len() > 10 && log.events.len() < whole.events.len());
+    assert_eq!(log.events, whole.events[..log.events.len()]);
+    assert_eq!(log.unrecognized, 0);
+    assert_eq!(
+        log.warnings,
+        ["gc.log.gz is cut off. Everything before the cut was read."]
+    );
+
+    // Nothing readable at all is still an error.
+    let paths = write(&dir, &[("gc.log.gz", &packed[..5])]);
+    assert!(matches!(parse_files(&paths), Err(Error::Io(_))));
+}
+
+#[test]
+fn utf8_byte_order_mark_is_dropped_from_each_file() {
+    // Without a tag, only a line that starts with its decorators is read.
+    let first = format!("\u{feff}[0.005s] Using G1\n[1.0s] GC(0) {YOUNG}\n");
+    let second = format!("\u{feff}[2.005s] GC(1) {YOUNG}\n");
+    let log = parse_texts(&[("a", &first), ("b", &second)]);
+    assert_eq!(ids(&log), [(1, 0), (1, 1)]);
+    close(log.wall_s.unwrap(), 2.0);
+}
+
+#[test]
+fn utf16_and_zip_are_named_in_the_error() {
+    let text = format!("[0.005s][gc] Using G1\n[1.0s][gc] GC(0) {YOUNG}\n");
+    let little: Vec<u8> = "\u{feff}"
+        .encode_utf16()
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let big: Vec<u8> = "\u{feff}"
+        .encode_utf16()
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_be_bytes)
+        .collect();
+    let dir = tempfile::tempdir().unwrap();
+    for (content, hint) in [
+        (little.clone(), "UTF-16"),
+        (big, "UTF-16"),
+        (gzip(&little), "UTF-16"),
+        (b"PK\x03\x04\x14\x00\x00\x00gc.log".to_vec(), "unpack"),
+    ] {
+        let paths = write(&dir, &[("gc.bin", &content)]);
+        let error = parse_files(&paths).unwrap_err();
+        assert!(matches!(error, Error::Unreadable(_)), "{error:?}");
+        let text = error.to_string();
+        assert!(text.contains(hint) && text.contains("gc.bin"), "{text}");
+    }
+    assert!(matches!(
+        parse(little.as_slice()),
+        Err(Error::Unreadable(_))
+    ));
+}
+
+// Text around the JVM's own
+
+#[test]
+fn prefixed_lines_are_read() {
+    for (prefix, suffix) in [
+        ("2025-01-01T10:00:00.123Z stdout F ", ""),
+        ("app-1  | ", ""),
+        ("[pod/app-1] ", ""),
+        ("[web] ", ""),
+        ("Jan  1 10:00:00 host java[4242]: ", ""),
+        ("\u{1b}[32m", "\u{1b}[0m"),
+        ("\u{1b}[36mapp-1  |\u{1b}[0m ", ""),
+    ] {
+        let text: String = [
+            "[0.005s][info][gc] Using G1",
+            &format!("[0.297s][info][gc] GC(0) {YOUNG}"),
+            &format!("[1.005s][info][gc] GC(1) {YOUNG}"),
+        ]
+        .map(|line| format!("{prefix}{line}{suffix}\n"))
+        .concat();
+        let log = log(&text);
+        assert_eq!(ids(&log), [(1, 0), (1, 1)], "{prefix:?}");
+        close(log.wall_s.unwrap(), 1.0);
+        assert_eq!((log.unrecognized, log.warnings.len()), (0, 0));
+    }
+}
+
+#[test]
+fn prefix_needs_a_level_or_gc_tag_after_it() {
+    let log = log(&format!(
+        "[0.005s][info][gc] Using G1\n[1.0s][info][gc] GC(0) {YOUNG}\n\
+         replay: [0.3s] GC(7) {YOUNG}\nreplay: [0.3s][http] GC(7) {YOUNG}\n"
+    ));
+    assert_eq!((ids(&log), log.runs), (vec![(1, 0)], 1));
+}
+
+#[test]
+fn second_record_on_a_line_is_read() {
+    let log = log(&format!(
+        "[0.005s][info][gc] Using G1\n\
+         hello[0.3s][info][gc] GC(0) {YOUNG}\n\
+         [0.4s][info][gc] GC(1) {YOUNG}[0.5s][info][gc] GC(2) {YOUNG}\n\
+         [3ms][http] GET /[0.6s][info][gc] GC(3) {YOUNG}\n"
+    ));
+    assert_eq!(ids(&log), [(1, 0), (1, 1), (1, 2), (1, 3)]);
+    assert_eq!((log.runs, log.unrecognized), (1, 0));
+}
+
+#[test]
+fn hidden_record_without_tags_is_counted() {
+    let log = log(&format!(
+        "[0.005s] Using G1\n[0.2s] GC(0) {YOUNG}\nhello[0.3s] GC(1) {YOUNG}\n\
+         [0.4s] GC(2) {YOUNG}[0.5s] GC(3) {YOUNG}\n"
+    ));
+    assert_eq!((log.events.len(), log.unrecognized), (1, 2));
+}
+
+// Fields
+
+#[test]
+fn older_safepoint_lines() {
+    let log = log(&format!(
+        "[0.005s][info][gc] Using G1\n[1.0s][info][gc] GC(0) {YOUNG}\n\
+         [1.0s][info][safepoint] Total time for which application threads were stopped: \
+         0.0006115 seconds, Stopping threads took: 0.0003832 seconds\n\
+         [1.1s][info][safepoint] Total time for which application threads were stopped: 0.00\n"
+    ));
+    assert_eq!((log.events.len(), log.safepoints.len()), (1, 1));
+    close(log.safepoints[0].time.unwrap(), 1.0);
+    close(log.safepoints[0].total_ms, 0.6115);
+    close(log.safepoints[0].reaching_ms, 0.3832);
+}
+
+#[test]
+fn heap_sizes_in_bytes() {
+    let log = log("[0.005s][gc] Using G1\n\
+         [1.0s][gc] GC(0) Pause Full (System.gc()) 1536B->0B(8M) 9.598ms\n");
+    let heap = log.events[0].heap.unwrap();
+    assert_eq!(
+        (heap.before_kb, heap.after_kb, heap.total_kb),
+        (1, 0, Some(8192))
+    );
+}
+
+#[test]
+fn largest_max_heap_of_all_runs() {
+    let run = |heap: &str| {
+        format!(
+            "[0.005s][info][gc] Using G1\n[0.005s][info][gc,init] Heap Max Capacity: {heap}\n\
+             [1.0s][info][gc] GC(0) {YOUNG}\n"
+        )
+    };
+    assert_eq!(
+        log(&(run("128M") + &run("2G") + &run("512M"))).max_heap_kb,
+        Some(2 << 20)
+    );
+    let untagged = log("[0.005s] Using G1\n[0.005s] Heap Max Capacity: 128M\n");
+    assert_eq!(untagged.max_heap_kb, Some(128 << 10));
+    assert_eq!(log("[0.005s][gc] Using G1\n").max_heap_kb, None);
+}
+
+// Runs and their clocks
+
+#[test]
+fn clock_starts_with_the_first_pause() {
+    let text = "\
+[100.0s][gc] GC(9) Pause Full (G1 Compaction Pause) 84M->59M(128M) 5000.0ms
+[101.0s][gc] GC(10) Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 10.0ms
+";
+    close(log(text).wall_s.unwrap(), 6.0);
+    // The second run is measured the same way.
+    let second = text.replace("[10", "[5");
+    close(log(&(text.to_string() + &second)).wall_s.unwrap(), 12.0);
+    // An earlier timestamp wins.
+    let banner = format!("[90.0s][gc] Using G1\n{text}");
+    close(log(&banner).wall_s.unwrap(), 11.0);
+    // A cycle that began before the file covers time in which nothing else was logged.
+    let cycle = "[5.0s][gc] GC(1) Concurrent Mark Cycle 4000.0ms\n[6.0s][gc] GC(2) Pause Remark 5M->5M(9M) 0.1ms\n";
+    close(log(cycle).wall_s.unwrap(), 1.0);
+}
+
+#[test]
+fn restart_with_wall_time_only() {
+    let gc = |id: u64| format!("GC({id}) {YOUNG}");
+    let safepoint = "Safepoint \"X\", Reaching safepoint: 1 ns, Total: 2 ns";
+    let log = log(&wall_lines(&[
+        ("07:00:10", &gc(7)),
+        ("07:00:20", &gc(8)),
+        ("07:00:21", safepoint),
+        // Lines that fit either run belong to the one they are close to.
+        ("08:59:58", safepoint),
+        ("08:59:59", "GC(1) Concurrent Undo Cycle 1.0ms"),
+        ("09:00:00", &gc(2)),
+        ("09:00:10", &gc(3)),
+    ]));
+    assert_eq!(ids(&log), [(1, 7), (1, 8), (2, 1), (2, 2), (2, 3)]);
+    close(log.wall_s.unwrap(), 11.0005 + 12.0);
+    assert_eq!(
+        log.warnings,
+        [(1, 7), (2, 1)].map(|(run, id)| format!(
+            "Run {run} begins at GC({id}) without its startup lines. \
+             Earlier collections are missing, or the files are out of order."
+        ))
+    );
+}
+
+#[test]
+fn restart_with_wall_time_only_and_no_whole_pause() {
+    // No collector logs lines of two older GCs in a row, so this needs no pause.
+    let log = log(&wall_lines(&[
+        ("07:00:10", &format!("GC(7) {YOUNG}")),
+        ("07:00:20", &format!("GC(8) {YOUNG}")),
+        ("09:00:00", "GC(0) Concurrent Undo Cycle 1.0ms"),
+        ("09:00:10", "GC(1) Concurrent Undo Cycle 1.0ms"),
+    ]));
+    assert_eq!(ids(&log), [(1, 7), (1, 8), (2, 0), (2, 1)]);
+    close(log.wall_s.unwrap(), 20.0005);
+}
+
+#[test]
+fn late_cycles_are_not_restarts() {
+    // The largest real step was 14, but a long marking phase can span any number of pauses.
+    let log = log(&wall_lines(&[
+        ("07:00:00", "Using G1"),
+        ("07:00:10", &format!("GC(500) {YOUNG}")),
+        ("07:00:11", "GC(20) Pause Remark 5M->5M(9M) 0.1ms"),
+        ("07:00:12", "GC(20) Concurrent Mark Cycle 5.0ms"),
+        ("07:00:13", &format!("GC(501) {YOUNG}")),
+        ("07:00:20", "GC(499) Concurrent Mark Cycle 5.0ms"),
+    ]));
+    assert_eq!((log.runs, log.events.len()), (1, 5));
+    close(log.wall_s.unwrap(), 20.0);
+}
+
+#[test]
+fn startup_and_exit_lines_bound_a_wall_time_run() {
+    // JDK 25 logs a line before its banner. An idle JVM exits long after its last GC.
+    let run = |hour: &str, exit: &str| {
+        format!(
+            "[2023-12-06T{hour}:00:00.000+0000][info][gc,init] CardTable entry size: 512\n\
+             [2023-12-06T{hour}:00:00.000+0000][info][gc] Using G1\n\
+             [2023-12-06T{hour}:00:10.000+0000][info][gc] GC(0) {YOUNG}\n\
+             [2023-12-06T{exit}:00.000+0000][info][gc,heap,exit] Heap\n"
+        )
+    };
+    let log = log(&(run("07", "08:30") + &run("09", "09:01")));
+    assert_eq!(log.runs, 2);
+    close(log.wall_s.unwrap(), 5400.0 + 60.0);
+}
+
+#[test]
+fn untagged_banner_needs_an_untagged_gc_line() {
+    let tagged = |time: &str, id: u64| format!("[{time}][info][gc] GC({id}) {YOUNG}\n");
+    let first = format!("[0.005s][info][gc] Using G1\n{}", tagged("10.005s", 0));
+    for app in [
+        "[3ms] Using G1",
+        "[3ms][info] Using G1",
+        "[3ms] Using Parallel",
+        "[12.0s] Using G1",
+        "Using Epsilon",
+    ] {
+        let next = tagged("20.005s", 1);
+        for text in [
+            format!("{first}{app}\n{next}"),
+            // Nothing follows that could confirm it.
+            format!("{first}{next}{app}\n"),
+        ] {
+            let log = log(&text);
+            assert_eq!((log.runs, ids(&log)), (1, vec![(1, 0), (1, 1)]), "{text}");
+            close(log.wall_s.unwrap(), 20.0);
+        }
+    }
+    for (banner, gc) in [
+        ("[0.005s] Using G1", "[0.105s] "),
+        // The new JVM ran longer before its first GC than the old one in total.
+        ("[0.005s] Using G1", "[30.005s] "),
+        ("Using G1", ""),
+    ] {
+        let log = log(&format!("{first}{banner}\n{gc}GC(0) {YOUNG}\n"));
+        assert_eq!(ids(&log), [(1, 0), (2, 0)], "{banner} {gc}");
+    }
+}
+
+#[test]
+fn tagged_banner_always_starts_a_run() {
+    let log = log(&format!(
+        "[0.005s][gc] Using G1\n[0.105s][gc] GC(0) {YOUNG}\n\
+         [0.2s][gc] Using G1\n[0.3s][gc] GC(0) {YOUNG}\n"
+    ));
+    assert_eq!(ids(&log), [(1, 0), (2, 0)]);
+    close(log.wall_s.unwrap(), 0.2);
+}
+
+#[test]
+fn untagged_log_without_collections_has_wall_time() {
+    let run = "[0.005s] Using G1\n[5.0s] Heap\n";
+    close(log(run).wall_s.unwrap(), 4.995);
+    let twice = log(&run.repeat(2));
+    assert_eq!(twice.runs, 2);
+    close(twice.wall_s.unwrap(), 9.99);
+}
+
+#[test]
+fn jdk8_without_timestamps_is_named() {
+    for text in [
+        "[GC pause (G1 Evacuation Pause) (young), 0.0025 secs]",
+        "[GC pause (G1 Humongous Allocation) (young) (initial-mark), 0.0025 secs]\n   [Parallel Time: 1.0 ms]",
+        "#0: [GC (Allocation Failure)  512K->400K(2048K), 0.0012 secs]",
+        "#0: [GC (Allocation Failure) [PSYoungGen: 5K->3K(9K)]",
+        "2.1: #12: [GC pause (G1 Evacuation Pause) (young), 0.0025 secs]",
+    ] {
+        assert!(
+            matches!(parse(text.as_bytes()), Err(Error::LegacyFormat)),
+            "{text}"
+        );
+    }
+}

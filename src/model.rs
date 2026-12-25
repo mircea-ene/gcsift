@@ -76,19 +76,27 @@ pub struct Log {
     pub collector: Collector,
     pub jdk: Option<String>,
     pub runs: u32,
-    /// Last minus first timestamp of each run, summed. `None` without timestamps.
+    /// Measured time of each run, summed: from its first timestamp, or the start of its first
+    /// pause if that is earlier, to its last timestamp. `None` without timestamps.
     pub wall_s: Option<f64>,
     pub events: Vec<Event>,
     pub stalls: u64,
     pub safepoints: Vec<Safepoint>,
     /// Lines that look like a completed pause or concurrent phase but match no rule.
     pub unrecognized: u64,
+    /// Doubts about the input, as plain sentences for the user.
+    pub warnings: Vec<String>,
+    /// Largest `Heap Max Capacity` of any run. `None` if no run logged one.
+    pub max_heap_kb: Option<u64>,
 }
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error(transparent)]
     Io(#[from] std::io::Error),
+    /// Zip or UTF-16 input, with what to do about it.
+    #[error("{0}")]
+    Unreadable(String),
     #[error("the log is empty")]
     Empty,
     #[error("JDK 8 GC output found; JDK 9+ unified logging (-Xlog:gc*) is required")]

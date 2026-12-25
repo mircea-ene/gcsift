@@ -1,5 +1,7 @@
 //! Splits one unified logging (JEP 158) line into decorators, GC id and message.
 
+use std::borrow::Cow;
+
 /// Values this large are epoch wall time, not uptime (10^11 ms).
 const EPOCH_MIN_SECS: f64 = 1e8;
 
@@ -17,8 +19,84 @@ pub struct Line<'a> {
     pub msg: &'a str,
 }
 
+impl Line<'_> {
+    pub(crate) fn has_tag(&self, tag: &str) -> bool {
+        self.tags
+            .is_some_and(|tags| tags.split(',').any(|t| t == tag))
+    }
+
+    /// Application output can have brackets too, such as `[3ms][http]`.
+    pub(crate) fn has_gc_tag(&self) -> bool {
+        self.has_tag("gc") || self.has_tag("safepoint")
+    }
+
+    pub(crate) fn has_clock(&self) -> bool {
+        self.uptime.is_some() || self.wall.is_some()
+    }
+}
+
 /// Never fails: whatever is not recognised stays in `msg`.
 pub fn parse_line(raw: &str) -> Line<'_> {
+    split_decorators(raw).0
+}
+
+/// Splits a line into the JVM's records, each with its parsed form. Container runtimes put text
+/// before each record, and application output without a line end puts a record behind other text.
+///
+/// Text before the first record is left out. A line without records is returned whole.
+pub(crate) fn records(raw: &str) -> impl Iterator<Item = (&str, Line<'_>)> {
+    let (l, decorators) = split_decorators(raw);
+    let is_record = l.level.is_some() || l.has_gc_tag() || l.has_clock() || l.gc_id.is_some();
+    // An application can quote a GC line, so a level or GC tag is required after other text.
+    let start = if is_record {
+        None
+    } else {
+        find_record(raw, decorators, |l| l.level.is_some() || l.has_gc_tag())
+    };
+    // Every line of a log comes through here, so what is parsed already is not parsed again.
+    let mut rest = Some(match start {
+        Some(at) => (&raw[at..], split_decorators(&raw[at..])),
+        None => (raw, (l, decorators)),
+    });
+    std::iter::from_fn(move || {
+        let (text, (l, decorators)) = rest.take()?;
+        let Some(next) = find_record(text, decorators, |l| l.has_gc_tag()) else {
+            return Some((text, l));
+        };
+        let (record, after) = text.split_at(next);
+        rest = Some((after, split_decorators(after)));
+        Some((record, parse_line(record)))
+    })
+}
+
+/// Finds the first decorators in `text` from byte `from` on that `accept` approves of.
+fn find_record(text: &str, from: usize, accept: impl Fn(&Line) -> bool) -> Option<usize> {
+    text[from..]
+        .match_indices('[')
+        .map(|(at, _)| from + at)
+        .find(|&at| accept(&parse_line(&text[at..])))
+}
+
+/// Removes terminal escape sequences such as `ESC[32m`.
+pub(crate) fn strip_escapes(text: &str) -> Cow<'_, str> {
+    if !text.contains('\u{1b}') {
+        return Cow::Borrowed(text);
+    }
+    let mut parts = text.split('\u{1b}');
+    let mut plain = parts.next().unwrap_or_default().to_string();
+    for part in parts {
+        // Parameters, then one letter that ends the sequence.
+        let after = part.strip_prefix('[').and_then(|sequence| {
+            let end = sequence.find(|c: char| !matches!(c, ' '..='?'))?;
+            sequence[end..].strip_prefix(|c: char| c.is_ascii_alphabetic())
+        });
+        plain.push_str(after.unwrap_or(part));
+    }
+    Cow::Owned(plain)
+}
+
+/// Parses a line and also returns the length of its decorators.
+fn split_decorators(raw: &str) -> (Line<'_>, usize) {
     let mut line = Line {
         uptime: None,
         wall: None,
@@ -67,7 +145,7 @@ pub fn parse_line(raw: &str) -> Line<'_> {
         line.gc_id = Some(id);
         line.msg = msg.trim_start();
     }
-    line
+    (line, raw.len() - rest.len())
 }
 
 fn is_decorator_shaped(value: &str) -> bool {
@@ -85,7 +163,7 @@ fn is_tag_set(value: &str) -> bool {
         && value.bytes().any(|b| b.is_ascii_lowercase())
 }
 
-fn parse_digits(s: &str) -> Option<u64> {
+pub(crate) fn parse_digits(s: &str) -> Option<u64> {
     if s.bytes().all(|b| b.is_ascii_digit()) {
         s.parse().ok()
     } else {
@@ -194,6 +272,37 @@ mod tests {
             l.msg,
             "Pause Young (Normal) (G1 Evacuation Pause) 23M->3M(128M) 0.975ms"
         );
+    }
+
+    #[test]
+    fn records_of_a_line() {
+        for (raw, expected) in [
+            ("hello", vec!["hello"]),
+            ("[0.1s] GC(0) X", vec!["[0.1s] GC(0) X"]),
+            ("F [0.1s][info][gc] X", vec!["[0.1s][info][gc] X"]),
+            ("a [b] [0.1s][info] X", vec!["[0.1s][info] X"]),
+            ("a [0.1s] GC(0) X", vec!["a [0.1s] GC(0) X"]),
+            (
+                "[0.1s][gc] X[0.2s][gc] Y",
+                vec!["[0.1s][gc] X", "[0.2s][gc] Y"],
+            ),
+            ("[0.1s][gc] X [info] Y", vec!["[0.1s][gc] X [info] Y"]),
+        ] {
+            let found: Vec<_> = records(raw).map(|(record, _)| record).collect();
+            assert_eq!(found, expected, "{raw}");
+        }
+    }
+
+    #[test]
+    fn escape_sequences() {
+        for (raw, plain) in [
+            ("no escape", "no escape"),
+            ("\u{1b}[1;32m[0.1s]\u{1b}[0m X\u{1b}[K", "[0.1s] X"),
+            ("\u{1b}[", "["),
+            ("\u{1b}é", "é"),
+        ] {
+            assert_eq!(strip_escapes(raw), plain);
+        }
     }
 
     #[test]
