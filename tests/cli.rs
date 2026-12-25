@@ -41,6 +41,22 @@ fn report_prints_json() {
 }
 
 #[test]
+fn report_writes_html_to_stdout_or_a_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("report.html");
+    let log = fixture("g1.log");
+    let format = [log.as_path(), Path::new("--format"), Path::new("html")];
+    let (code, page, err) = report(&format);
+    assert_eq!((code, err.as_str()), (0, ""));
+    assert!(page.starts_with("<!DOCTYPE html>"), "{page}");
+    assert!(page.trim_end().ends_with("</html>"), "{page}");
+    let to_file = [&format[..], &[Path::new("-o"), &path]].concat();
+    let (code, out, err) = report(&to_file);
+    assert_eq!((code, out.as_str(), err.as_str()), (0, "", ""));
+    assert_eq!(fs::read_to_string(&path).unwrap(), page);
+}
+
+#[test]
 fn output_goes_to_a_file_and_replaces_it() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("report.txt");
@@ -143,9 +159,6 @@ fn a_jdk8_log_is_refused() {
 fn usage_errors_exit_with_2() {
     assert_eq!(report::<&str>(&[]).0, 2);
     assert_eq!(report(&["a.log", "--format", "xml"]).0, 2);
-    let (code, out, err) = report(&[fixture("g1.log").to_str().unwrap(), "--format", "html"]);
-    assert_eq!((code, out.as_str()), (2, ""));
-    assert!(err.contains("not available yet"), "{err}");
 }
 
 #[test]
@@ -176,7 +189,6 @@ fn help_says_what_works_today() {
         let output = gcsift().args(args).output().unwrap();
         assert!(output.status.success());
         let help = String::from_utf8(output.stdout).unwrap().to_lowercase();
-        assert!(!help.contains("html"), "{help}");
         for present in ["jdk 9", "jdk 8", "g1"] {
             assert!(help.contains(present), "{help}");
         }
@@ -184,6 +196,9 @@ fn help_says_what_works_today() {
     let output = gcsift().arg("--help").output().unwrap();
     let help = String::from_utf8(output.stdout).unwrap();
     assert!(help.contains("replacement for GCViewer"), "{help}");
+    let output = gcsift().args(["report", "--help"]).output().unwrap();
+    let help = String::from_utf8(output.stdout).unwrap();
+    assert!(help.contains("html"), "{help}");
 }
 
 /// A G1 log in a temporary directory: one young pause per duration, `gap_s` apart.

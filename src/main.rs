@@ -139,10 +139,11 @@ fn percentage(value: &str) -> Result<f64, String> {
 
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
+    /// For the terminal
     Text,
+    /// For other programs
     Json,
-    /// Accepted, so that the answer is better than "invalid value".
-    #[value(hide = true)]
+    /// One page with charts that opens offline, such as to attach to a ticket
     Html,
 }
 
@@ -264,11 +265,6 @@ fn run_compare(args: &CompareArgs) -> Result<ExitCode, String> {
 }
 
 fn run_report(args: &ReportArgs) -> Result<ExitCode, String> {
-    let render = match args.format {
-        Format::Text => report::text,
-        Format::Json => report::json,
-        Format::Html => return Err("HTML output is not available yet".to_string()),
-    };
     if let Some(output) = &args.output
         && is_one_of(output, &args.files)
     {
@@ -280,7 +276,11 @@ fn run_report(args: &ReportArgs) -> Result<ExitCode, String> {
     let log = parse_files(&args.files).map_err(|e| e.to_string())?;
     let summary = summarize(&log);
     let findings = find(&log, &summary);
-    let text = render(&summary, &findings);
+    let text = match args.format {
+        Format::Text => report::text(&summary, &findings),
+        Format::Json => report::json(&summary, &findings),
+        Format::Html => report::html(&log, &summary, &findings),
+    };
     match &args.output {
         Some(path) => fs::write(path, text).map_err(|e| format!("{}: {e}", path.display())),
         None => print(&text).map_err(|e| format!("standard output: {e}")),
