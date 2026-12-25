@@ -3,11 +3,12 @@ use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand, ValueEnum};
+use clap::{ArgGroup, Args, Parser, Subcommand, ValueEnum};
+use gcsift::check::{Limits, check, lines};
 use gcsift::findings::find;
 use gcsift::parse::parse_files;
 use gcsift::report;
-use gcsift::stats::summarize;
+use gcsift::stats::{Summary, summarize};
 
 /// Says what is wrong in a JVM garbage collection log, and what to try.
 ///
@@ -23,6 +24,7 @@ struct Cli {
 #[derive(Subcommand)]
 enum Command {
     Report(ReportArgs),
+    Check(CheckArgs),
 }
 
 /// Explain a log: problems, what to try, and pause statistics
@@ -45,6 +47,62 @@ struct ReportArgs {
     output: Option<PathBuf>,
 }
 
+/// Fail a build when a log breaks your limits
+///
+/// Prints PASS or FAIL for each limit. Exit code 0: all pass. 1: a limit fails, also when the log
+/// lacks the data to judge it. 2: the command or the log cannot be read.
+///
+/// Reads unified logs of JDK 9 and later, written by G1. Does not support JDK 8 logs. To get all
+/// figures, log with
+///
+///   -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
+#[derive(Args)]
+#[command(verbatim_doc_comment)]
+#[command(group(ArgGroup::new("limits").required(true).multiple(true)))]
+struct CheckArgs {
+    /// Log files, plain or gzip. Several files are read as one rotated log
+    #[arg(required = true, value_name = "FILES")]
+    files: Vec<PathBuf>,
+    /// Longest pause allowed, such as 200ms, 0.2s or 200 (milliseconds)
+    #[arg(long, value_name = "DURATION", value_parser = duration_ms, group = "limits")]
+    max_pause: Option<f64>,
+    /// Longest P99 pause allowed
+    #[arg(long, value_name = "DURATION", value_parser = duration_ms, group = "limits")]
+    p99: Option<f64>,
+    /// Most full GCs allowed
+    #[arg(long, value_name = "N", group = "limits")]
+    max_full_gcs: Option<usize>,
+    /// Smallest share of run time outside GC pauses allowed, from 0 to 100
+    #[arg(long, value_name = "PCT", value_parser = percentage, group = "limits")]
+    min_throughput: Option<f64>,
+}
+
+/// Milliseconds from `200`, `200ms` or `0.2s`.
+fn duration_ms(value: &str) -> Result<f64, String> {
+    let (number, exponent) = if let Some(number) = value.strip_suffix("ms") {
+        (number, "")
+    } else if let Some(number) = value.strip_suffix('s') {
+        // Moves the decimal point exactly, which multiplying by 1000 does not.
+        (number, "e3")
+    } else {
+        (value, "")
+    };
+    let is_plain = number.bytes().all(|b| b.is_ascii_digit() || b == b'.');
+    format!("{number}{exponent}")
+        .parse()
+        .ok()
+        .filter(|ms: &f64| is_plain && ms.is_finite())
+        .ok_or_else(|| "expected a number with an optional ms or s".to_string())
+}
+
+fn percentage(value: &str) -> Result<f64, String> {
+    value
+        .parse()
+        .ok()
+        .filter(|pct| (0.0..=100.0).contains(pct))
+        .ok_or_else(|| "expected a number from 0 to 100".to_string())
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum Format {
     Text,
@@ -61,24 +119,65 @@ fn main() -> ExitCode {
         // Help or version.
         Err(e) => e.exit(),
     };
-    let Command::Report(args) = cli.command;
-    match run_report(&args) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(message) => fail(&format!("gcsift: {}", message.replace('\n', " "))),
-    }
+    let result = match cli.command {
+        Command::Report(args) => run_report(&args),
+        Command::Check(args) => run_check(&args),
+    };
+    result.unwrap_or_else(|message| fail(&format!("gcsift: {}", message.replace('\n', " "))))
 }
 
 /// Prints an error, which can quote file names and arguments.
 fn fail(message: &str) -> ExitCode {
+    say(message);
+    ExitCode::from(2)
+}
+
+/// Writes to standard error, without the control characters that quoted text may have.
+fn say(message: &str) {
     let mut err = io::stderr().lock();
     for line in message.lines() {
         // Nothing is left to do if standard error is closed too.
         let _ = writeln!(err, "{}", report::printable(line));
     }
-    ExitCode::from(2)
 }
 
-fn run_report(args: &ReportArgs) -> Result<(), String> {
+/// Says why the numbers of a log may be incomplete. `file` begins each line, if not empty.
+fn warn_about_data(file: &str, s: &Summary) {
+    let mut warnings = s.warnings.clone();
+    if s.unrecognized > 0 {
+        let what = match s.unrecognized {
+            1 => "1 GC line was".to_string(),
+            n => format!("{n} GC lines were"),
+        };
+        warnings.push(format!(
+            "{what} not recognized, so numbers may be incomplete."
+        ));
+    }
+    for warning in warnings {
+        say(&format!("gcsift: {file}{}", warning.replace('\n', " ")));
+    }
+}
+
+fn run_check(args: &CheckArgs) -> Result<ExitCode, String> {
+    let log = parse_files(&args.files).map_err(|e| e.to_string())?;
+    let summary = summarize(&log);
+    warn_about_data("", &summary);
+    let limits = Limits {
+        max_pause_ms: args.max_pause,
+        p99_ms: args.p99,
+        max_full_gcs: args.max_full_gcs,
+        min_throughput_pct: args.min_throughput,
+    };
+    let verdicts = check(&summary, &limits);
+    print(&lines(&verdicts)).map_err(|e| format!("standard output: {e}"))?;
+    Ok(if verdicts.iter().all(|v| v.pass) {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    })
+}
+
+fn run_report(args: &ReportArgs) -> Result<ExitCode, String> {
     let render = match args.format {
         Format::Text => report::text,
         Format::Json => report::json,
@@ -99,7 +198,8 @@ fn run_report(args: &ReportArgs) -> Result<(), String> {
     match &args.output {
         Some(path) => fs::write(path, text).map_err(|e| format!("{}: {e}", path.display())),
         None => print(&text).map_err(|e| format!("standard output: {e}")),
-    }
+    }?;
+    Ok(ExitCode::SUCCESS)
 }
 
 /// Whether `path` is the same file as one of `files`, however it is written.

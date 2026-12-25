@@ -11,7 +11,8 @@ const WIDTH: usize = 100;
 const VALUE_COLUMN: usize = 29;
 const MAX_CAUSE: usize = 44;
 
-const NEEDS_UPTIME: &str = "add the uptime decorator: -Xlog:gc*:file=gc.log:time,uptime,level,tags";
+pub(crate) const NEEDS_UPTIME: &str =
+    "add the uptime decorator: -Xlog:gc*:file=gc.log:time,uptime,level,tags";
 const NEEDS_SAFEPOINT: &str = "add safepoint: -Xlog:gc*,safepoint:file=gc.log";
 const NEEDS_START: &str = "-Xlog:gc* logs it at startup from JDK 17 on";
 const NEEDS_PAUSES: &str = "no pauses in this log, -Xlog:gc* logs all of them";

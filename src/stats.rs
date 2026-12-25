@@ -37,6 +37,9 @@ pub struct Summary {
     /// Share of the run time not spent in GC pauses. Safepoints are not counted.
     pub throughput_pct: Option<f64>,
     pub pauses: Option<PauseStats>,
+    /// Pauses and concurrent work. Tells a log without GC from one without pause data.
+    #[serde(skip)]
+    pub gc_events: usize,
     pub full_gcs: usize,
     /// Pauses by cause, by total time, largest first.
     #[serde(serialize_with = "causes_as_objects")]
@@ -104,6 +107,7 @@ pub fn summarize(log: &Log) -> Summary {
         clock: log.clock,
         throughput_pct,
         pauses,
+        gc_events: log.events.len(),
         full_gcs,
         by_cause,
         longest: longest.into_iter().cloned().collect(),

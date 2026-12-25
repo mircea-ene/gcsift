@@ -1,3 +1,4 @@
+pub mod check;
 mod collector;
 pub mod findings;
 mod input;

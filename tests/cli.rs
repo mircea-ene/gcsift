@@ -167,11 +167,11 @@ fn a_closed_pipe_ends_quietly() {
 
 #[test]
 fn help_says_what_works_today() {
-    for args in [&["--help"][..], &["report", "--help"]] {
+    for args in [&["--help"][..], &["report", "--help"], &["check", "--help"]] {
         let output = gcsift().args(args).output().unwrap();
         assert!(output.status.success());
         let help = String::from_utf8(output.stdout).unwrap().to_lowercase();
-        for missing in ["html", "check", "compare"] {
+        for missing in ["html", "compare"] {
             assert!(!help.contains(missing), "{help}");
         }
         for present in ["jdk 9", "jdk 8", "g1"] {
@@ -181,4 +181,158 @@ fn help_says_what_works_today() {
     let output = gcsift().arg("--help").output().unwrap();
     let help = String::from_utf8(output.stdout).unwrap();
     assert!(help.contains("replacement for GCViewer"), "{help}");
+}
+
+/// A G1 log in a temporary directory: one young pause per duration, `gap_s` apart.
+fn pauses_log(dir: &Path, name: &str, gap_s: u32, durations_ms: &[f64]) -> PathBuf {
+    let mut text = "[0.000s][info][gc] Using G1\n".to_string();
+    for (id, ms) in durations_ms.iter().enumerate() {
+        let at = (id as u32 + 1) * gap_s;
+        text.push_str(&format!(
+            "[{at}.000s][info][gc] GC({id}) Pause Young (Normal) (G1 Evacuation Pause) 60M->6M(64M) {ms:.3}ms\n"
+        ));
+    }
+    write_log(dir, name, &text)
+}
+
+fn write_log(dir: &Path, name: &str, text: &str) -> PathBuf {
+    let path = dir.join(name);
+    fs::write(&path, text).unwrap();
+    path
+}
+
+/// Exit code, stdout and stderr of `gcsift COMMAND FILES ARGS`.
+fn run(command: &str, files: &[&Path], args: &[&str]) -> (i32, String, String) {
+    let output = gcsift()
+        .arg(command)
+        .args(files)
+        .args(args)
+        .output()
+        .unwrap();
+    let text = |bytes| String::from_utf8(bytes).unwrap();
+    (
+        output.status.code().expect("no signal"),
+        text(output.stdout),
+        text(output.stderr),
+    )
+}
+
+#[test]
+fn check_reads_durations_in_ms_and_s() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = pauses_log(dir.path(), "gc.log", 10, &[200.0]);
+    for limit in ["200ms", "0.2s", "200", "200.0"] {
+        let (code, out, err) = run("check", &[&log], &["--max-pause", limit]);
+        assert_eq!((code, err.as_str()), (0, ""), "{limit}: {out}");
+        assert_eq!(out, "PASS  max pause: 200.000 ms (limit 200.000 ms)\n");
+    }
+    // 0.0123 * 1000 is below 12.3 in binary floating point.
+    let log = pauses_log(dir.path(), "short.log", 10, &[12.3]);
+    assert_eq!(run("check", &[&log], &["--max-pause", "0.0123s"]).0, 0);
+}
+
+#[test]
+fn check_prints_one_line_for_each_limit_and_fails_with_1() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = pauses_log(dir.path(), "gc.log", 10, &[100.0, 300.0]);
+    let limits = [
+        "--max-pause",
+        "200ms",
+        "--p99",
+        "1s",
+        "--max-full-gcs",
+        "0",
+        "--min-throughput",
+        "99",
+    ];
+    let (code, out, err) = run("check", &[&log], &limits);
+    assert_eq!((code, err.as_str()), (1, ""));
+    assert_eq!(
+        out,
+        "FAIL  max pause: 300.000 ms (limit 200.000 ms)\n\
+         PASS  P99 pause: 300.000 ms (limit 1.000 s)\n\
+         PASS  full GCs: 0 (limit 0)\n\
+         FAIL  throughput: 98.00% (limit at least 99%)\n"
+    );
+}
+
+#[test]
+fn check_shows_the_digits_that_made_it_fail() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = pauses_log(dir.path(), "gc.log", 10, &[200.001]);
+    let (code, out, _) = run("check", &[&log], &["--max-pause", "200.0009"]);
+    assert_eq!(code, 1);
+    assert_eq!(out, "FAIL  max pause: 200.001 ms (limit 200.0009 ms)\n");
+    // 100 ms of 9.001 s is 98.8889...%, which rounds down to below a limit that it passes.
+    let log = write_log(
+        dir.path(),
+        "close.log",
+        "[1.000s][info][gc] Using G1\n\
+         [10.001s][info][gc] GC(0) Pause Young (Normal) 60M->6M(64M) 100.000ms\n",
+    );
+    let (code, out, _) = run("check", &[&log], &["--min-throughput", "98.888"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.starts_with("PASS  throughput: 98.889012"), "{out}");
+    let (code, out, _) = run("check", &[&log], &["--min-throughput", "98.89"]);
+    assert_eq!(code, 1);
+    assert_eq!(out, "FAIL  throughput: 98.88% (limit at least 98.89%)\n");
+}
+
+#[test]
+fn check_refuses_limits_that_make_no_sense() {
+    let log = fixture("g1.log");
+    for args in [
+        &[][..],
+        &["--max-pause=-1"],
+        &["--max-pause", "NaN"],
+        &["--max-pause", "inf"],
+        &["--max-pause", "1m"],
+        &["--max-pause", "1e3"],
+        &["--max-pause", ""],
+        &["--p99", "ms"],
+        &["--max-full-gcs=-1"],
+        &["--min-throughput", "101"],
+        &["--min-throughput=-1"],
+        &["--min-throughput", "NaN"],
+    ] {
+        let (code, out, err) = run("check", &[&log], args);
+        assert_eq!((code, out.as_str()), (2, ""), "{args:?}: {err}");
+    }
+    let (code, _, err) = run("check", &[Path::new("no-such.log")], &["--p99", "1s"]);
+    assert_eq!(code, 2);
+    assert!(err.contains("no-such.log"), "{err}");
+}
+
+#[test]
+fn check_says_on_stderr_that_numbers_may_be_incomplete() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = write_log(
+        dir.path(),
+        "gc.log",
+        "[0.000s][info][gc] Using G1\n\
+         [1.000s][info][gc] GC(0) Pause Young (Normal) 60M->6M(64M) 1.000ms\n\
+         [2.000s][info][gc] GC(1) Pause Mystery\u{1b}[31m 9000.000ms\n",
+    );
+    let (code, out, err) = run("check", &[&log], &["--max-pause", "200"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(err.contains("1 GC line was not recognized"), "{err}");
+    assert!(!err.contains('\u{1b}'), "{err:?}");
+}
+
+#[test]
+fn check_keeps_its_exit_code_when_the_pipe_is_closed() {
+    let (reader, writer) = std::io::pipe().unwrap();
+    drop(reader);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_gcsift"))
+        .arg("check")
+        .arg(fixture("g1.log"))
+        .args(["--max-pause", "0"])
+        .stdout(writer)
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap()
+        .wait_with_output()
+        .unwrap();
+    assert_eq!(String::from_utf8_lossy(&output.stderr), "");
+    assert_eq!(output.status.code(), Some(1));
 }
