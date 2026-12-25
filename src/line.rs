@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 
 /// Values this large are epoch wall time, not uptime (10^11 ms).
-const EPOCH_MIN_SECS: f64 = 1e8;
+pub(crate) const EPOCH_MIN_SECS: f64 = 1e8;
 
 /// `time`, `utctime`, `uptime`, `timemillis`, `uptimemillis`, `timenanos`, `uptimenanos`,
 /// `hostname`, `pid`, `tid`, `level` and `tags`. The JVM prints each at most once.
@@ -277,6 +277,32 @@ fn days_from_epoch(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + day_of_era - 719_468
 }
 
+/// Unix seconds as `YYYY-MM-DD HH:MM:SS.mmm` in UTC.
+pub(crate) fn format_utc(secs: f64) -> String {
+    let millis = (secs * 1000.0).round() as i64;
+    let (days, millis) = (millis.div_euclid(86_400_000), millis.rem_euclid(86_400_000));
+    let (year, month, day) = date_from_days(days);
+    let (secs, millis) = (millis / 1000, millis % 1000);
+    let (hour, minute, second) = (secs / 3600, secs / 60 % 60, secs % 60);
+    format!("{year:04}-{month:02}-{day:02} {hour:02}:{minute:02}:{second:02}.{millis:03}")
+}
+
+/// The inverse of `days_from_epoch`.
+fn date_from_days(days: i64) -> (i64, i64, i64) {
+    let days = days + 719_468;
+    let era = days.div_euclid(146_097);
+    let day_of_era = days.rem_euclid(146_097);
+    let year_of_era =
+        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    // Months from March on.
+    let month = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month + 2) / 5 + 1;
+    let month = if month < 10 { month + 3 } else { month - 9 };
+    let year = era * 400 + year_of_era + i64::from(month <= 2);
+    (year, month, day)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -325,6 +351,24 @@ mod tests {
             let found: Vec<_> = records(raw).map(|(record, _)| record).collect();
             assert_eq!(found, expected, "{raw}");
         }
+    }
+
+    #[test]
+    fn utc_dates() {
+        for (secs, date) in [
+            (0.0, "1970-01-01 00:00:00.000"),
+            (1798225018.635, "2026-12-25 18:56:58.635"),
+            // Rounding carries into the next year.
+            (1798761599.9996, "2027-01-01 00:00:00.000"),
+            (951782400.0, "2000-02-29 00:00:00.000"),
+            (4107542399.0, "2100-02-28 23:59:59.000"),
+            (4107542400.0, "2100-03-01 00:00:00.000"),
+            (-0.5, "1969-12-31 23:59:59.500"),
+        ] {
+            assert_eq!(format_utc(secs), date);
+        }
+        // Whatever number a log holds.
+        format_utc(u64::MAX as f64);
     }
 
     #[test]

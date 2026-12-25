@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use crate::collector::{self, CollectorParser};
 use crate::input::{self, RawLine};
-use crate::line::{Line, parse_decimal, parse_line, records, strip_escapes};
-use crate::model::{Collector, Error, Log, Safepoint};
+use crate::line::{EPOCH_MIN_SECS, Line, parse_decimal, parse_line, records, strip_escapes};
+use crate::model::{Clock, Collector, Error, Log, Safepoint};
 use crate::runs::{FinishedRun, Run};
 
 /// Parses one uncompressed log.
@@ -57,6 +57,9 @@ struct Reader {
     /// An untagged `Using G1` that waits for the next GC line to show whose it is.
     held_banner: Option<String>,
     saw_text: bool,
+    /// Whether an event has uptime, and whether one has only a date.
+    events_have_uptime: bool,
+    events_have_date: bool,
     files: usize,
     /// Whether the current file had none of the JVM's lines yet.
     is_file_start: bool,
@@ -73,6 +76,7 @@ impl Reader {
                 jdk: None,
                 runs: 1,
                 wall_s: None,
+                clock: None,
                 events: Vec::new(),
                 stalls: 0,
                 safepoints: Vec::new(),
@@ -88,6 +92,8 @@ impl Reader {
             settled_events: 0,
             held_banner: None,
             saw_text: false,
+            events_have_uptime: false,
+            events_have_date: false,
             files: 0,
             is_file_start: true,
             runs_share_file: false,
@@ -316,7 +322,12 @@ impl Reader {
             self.parser = Some(collector::parser_for(collector)?);
         }
         if let Some(parser) = &mut self.parser {
+            let known = self.log.events.len();
             parser.line(l, &mut self.log);
+            if self.log.events.len() > known {
+                self.events_have_uptime |= l.uptime.is_some();
+                self.events_have_date |= l.uptime.is_none() && l.wall.is_some();
+            }
         }
         Ok(())
     }
@@ -331,6 +342,7 @@ impl Reader {
         let last = std::mem::replace(&mut self.run, Run::new(true));
         self.finished.push(last.finish());
         self.measure_runs();
+        self.settle_clock();
         match self.collector {
             Some(collector) => Ok(Log {
                 collector,
@@ -383,6 +395,21 @@ impl Reader {
             if let Some(span) = run.span {
                 let first = span.first.min(start.max(0.0));
                 *self.log.wall_s.get_or_insert(0.0) += span.last - first;
+            }
+        }
+    }
+
+    /// States what event times mean. In a log with both clocks, uptime is kept, and events that
+    /// have only a date lose it, because one number cannot say which of the two it is.
+    fn settle_clock(&mut self) {
+        self.log.clock = match (self.events_have_uptime, self.events_have_date) {
+            (true, _) => Some(Clock::Uptime),
+            (false, true) => Some(Clock::UnixTime),
+            (false, false) => None,
+        };
+        if self.events_have_uptime && self.events_have_date {
+            for event in &mut self.log.events {
+                event.time = event.time.filter(|&t| t < EPOCH_MIN_SECS);
             }
         }
     }

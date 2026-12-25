@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
-use crate::model::{Collector, Event, Kind, Log};
+use serde::{Serialize, Serializer};
+
+use crate::model::{Clock, Collector, Event, Kind, Log};
 
 const LONGEST: usize = 5;
 
@@ -10,7 +12,7 @@ const LONGEST: usize = 5;
 const NO_CAUSE: &str = "(no cause)";
 
 /// Durations of a set of pauses, in milliseconds. Percentiles use nearest rank.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct PauseStats {
     pub count: usize,
     pub total_ms: f64,
@@ -24,17 +26,20 @@ pub struct PauseStats {
 }
 
 /// What a report says about a log. `None` means the log does not give the value.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Summary {
     pub collector: Collector,
     pub jdk: Option<String>,
     pub runs: u32,
     pub wall_s: Option<f64>,
+    /// The clock of the times in `longest`.
+    pub clock: Option<Clock>,
     /// Share of the run time not spent in GC pauses. Safepoints are not counted.
     pub throughput_pct: Option<f64>,
     pub pauses: Option<PauseStats>,
     pub full_gcs: usize,
     /// Pauses by cause, by total time, largest first.
+    #[serde(serialize_with = "causes_as_objects")]
     pub by_cause: Vec<(String, PauseStats)>,
     /// The longest pauses, at most 5, longest first.
     pub longest: Vec<Event>,
@@ -95,6 +100,7 @@ pub fn summarize(log: &Log) -> Summary {
         jdk: log.jdk.clone(),
         runs: log.runs,
         wall_s: log.wall_s,
+        clock: log.clock,
         throughput_pct,
         pauses,
         full_gcs,
@@ -109,6 +115,20 @@ pub fn summarize(log: &Log) -> Summary {
         warnings: log.warnings.clone(),
         max_heap_kb: log.max_heap_kb,
     }
+}
+
+/// Writes `{"cause": .., "count": .., ..}` instead of a pair for each cause.
+fn causes_as_objects<S: Serializer>(
+    by_cause: &[(String, PauseStats)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Entry<'a> {
+        cause: &'a str,
+        #[serde(flatten)]
+        stats: &'a PauseStats,
+    }
+    serializer.collect_seq(by_cause.iter().map(|(cause, stats)| Entry { cause, stats }))
 }
 
 fn pause_stats(mut durations: Vec<f64>) -> Option<PauseStats> {
@@ -194,6 +214,7 @@ mod tests {
             jdk: None,
             runs: 1,
             wall_s,
+            clock: None,
             events,
             stalls: 0,
             safepoints: Vec::new(),

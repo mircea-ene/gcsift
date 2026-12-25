@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
-use gcsift::model::{Error, Log};
+use gcsift::model::{Clock, Error, Log};
 use gcsift::parse::{parse, parse_files};
 use tempfile::TempDir;
 
@@ -915,4 +915,27 @@ fn very_long_lines_do_not_stop_files_from_being_ordered() {
     let new = filler.clone() + &uptime_lines(&[(2.0, 1)]) + &filler;
     let log = parse_texts(&[("gc.log", &new), ("gc.log.0", &old)]);
     assert_eq!(ids(&log), [(1, 0), (1, 1)]);
+}
+
+#[test]
+fn a_log_states_the_clock_of_its_events() {
+    const UPTIME: &str = "[5.0s][gc] GC(1) Pause Full (G1 X) 9M->1M(9M) 1.0ms\n";
+    const DATE: &str =
+        "[2026-12-25T20:00:00.000+0000][gc] GC(2) Pause Full (G1 X) 9M->1M(9M) 1.0ms\n";
+    const NONE: &str = "[gc] GC(1) Pause Full (G1 X) 9M->1M(9M) 1.0ms\n";
+    assert_eq!(log(UPTIME).clock, Some(Clock::Uptime));
+    assert_eq!(log(DATE).clock, Some(Clock::UnixTime));
+    assert_eq!(log(NONE).clock, None);
+    // A clock that was never set is no uptime.
+    let unset = DATE.replace("2026-12-25", "1970-01-01");
+    assert_eq!(log(&unset).clock, Some(Clock::UnixTime));
+
+    // Two clocks: a date must not be taken for uptime.
+    for text in [format!("{UPTIME}{DATE}"), format!("{DATE}{UPTIME}")] {
+        let log = log(&text);
+        assert_eq!(log.clock, Some(Clock::Uptime));
+        let times: Vec<_> = log.events.iter().filter_map(|e| e.time).collect();
+        assert_eq!(times, [5.0], "{text}");
+        assert_eq!(log.events.len(), 2);
+    }
 }

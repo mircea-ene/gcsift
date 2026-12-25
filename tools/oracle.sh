@@ -12,28 +12,57 @@ if [ $# -eq 0 ] || [ ! -d "${GCVIEWER_CLASSES:-}" ]; then
     echo "usage: GCVIEWER_CLASSES=<compiled GCViewer classes> $0 <log>..." >&2
     exit 2
 fi
+if ! command -v jq >/dev/null; then
+    echo "$0 needs jq" >&2
+    exit 2
+fi
 root=$(cd "$(dirname "$0")/.." && pwd) || exit 2
 tmp=$(mktemp -d) || exit 2
 trap 'rm -rf "$tmp"' EXIT
 
+# known_error LOG PATTERN TEXT
+# Prints a GCViewer error and how many lines of the log it concerns, if there are any.
+known_error() {
+    local lines
+    lines=$(grep -cE "$2" "$1")
+    if [ "$lines" -gt 0 ]; then
+        echo "  known GCViewer error, $lines lines in this log: $3"
+        explained=1
+    fi
+}
+
 # Why GCViewer is known to be wrong about this log, if it is.
 known_errors() {
-    if grep -qF 'To-space exhausted' "$1" && ! grep -qF '[gc,' "$1"; then
-        echo "  known GCViewer error: in a -Xlog:gc G1 log it adds a pause of 0 ms for" \
-            "'To-space exhausted', so pauseCount is too high and minPause is 0"
+    explained=0
+    if ! grep -qF '[gc,' "$1"; then
+        known_error "$1" 'To-space exhausted' \
+            "in a -Xlog:gc G1 log it adds a pause of 0 ms for each 'To-space exhausted', so pauseCount is too high and minPause is 0"
     fi
-    if grep -qE 'Pause Young .*\(Evacuation Failure: ' "$1"; then
-        echo "  known GCViewer error: it drops young pauses that JDK 25 marks" \
-            "'(Evacuation Failure: ...)', so pauseCount and the total are too low"
-    fi
-    if grep -qF 'Total time for which application threads were stopped' "$1"; then
-        echo "  known GCViewer error: before JDK 13 it adds every safepoint stop to the pauses"
-    fi
+    known_error "$1" 'Pause Young .*\(Evacuation Failure: .*ms$' \
+        "it drops young pauses that JDK 25 marks '(Evacuation Failure: ...)', so pauseCount and the total are too low"
+    known_error "$1" 'Total time for which application threads were stopped' \
+        "before JDK 13 it adds every safepoint stop to the pauses"
     if grep -qF 'Using The Z Garbage Collector' "$1"; then
-        echo "  known GCViewer error: it misreads ZGC pauses"
+        known_error "$1" 'Pause .*ms$' "it misreads ZGC pauses"
     fi
     if grep -qF 'Using Serial' "$1"; then
-        echo "  known GCViewer error: on older JDKs it counts a full GC nested in a young GC twice"
+        known_error "$1" 'Pause Full .*ms$' \
+            "on older JDKs it counts a full GC nested in a young GC twice"
+    fi
+    if [ "$explained" = 1 ]; then
+        echo "  any difference beyond those lines is unexplained"
+    else
+        echo "  this difference is unexplained"
+    fi
+}
+
+# What GCViewer itself complained about, shortened to the first few lines.
+gcviewer_messages() {
+    local total
+    total=$(grep -cE 'SEVERE|WARNING|Exception' "$1")
+    if [ "$total" -gt 0 ]; then
+        echo "  GCViewer logged $total errors and warnings, the first of them:"
+        grep -E 'SEVERE|WARNING|Exception' "$1" | head -5 | cut -c 1-200 | sed 's/^/    /'
     fi
 }
 
@@ -78,7 +107,9 @@ status=0
 for log in "$@"; do
     echo "$log"
     if ! ours=$(PATH="$PATH:$HOME/.cargo/bin" cargo run --quiet --release \
-        --manifest-path "$root/Cargo.toml" --example summary -- "$log"); then
+        --manifest-path "$root/Cargo.toml" -- report --format json "$log" |
+        jq -r '.summary.pauses | if . then "\(.count) \(.total_ms) \(.min_ms) \(.max_ms) \(.avg_ms)"
+            else "0 0 - - -" end'); then
         echo "  FAILED: gcsift could not read it"
         status=1
         continue
@@ -88,12 +119,13 @@ for log in "$@"; do
         -cp "$GCVIEWER_CLASSES" com.tagtraum.perf.gcviewer.GCViewer \
         "$log" "$tmp/out.csv" -t SUMMARY >"$tmp/gcviewer.out" 2>&1 || [ ! -s "$tmp/out.csv" ]; then
         echo "  FAILED: GCViewer could not read it"
-        grep -E 'SEVERE|Exception' "$tmp/gcviewer.out" | head -5
+        gcviewer_messages "$tmp/gcviewer.out"
         status=1
         continue
     fi
     if ! compare "$ours" "$tmp/out.csv"; then
         known_errors "$log"
+        gcviewer_messages "$tmp/gcviewer.out"
         status=1
     fi
 done

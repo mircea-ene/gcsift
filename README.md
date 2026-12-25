@@ -4,7 +4,7 @@
 
 gcsift reads JVM garbage collection logs and tells you whether GC caused a problem, which event did it, and whether your tuning change helped.
 
-> **Status: early development.** Nothing here is usable yet.
+> **Status: early development.** `gcsift report` works for G1 logs. The rest is planned.
 
 ## Planned for the first version
 

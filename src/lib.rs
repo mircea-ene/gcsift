@@ -1,7 +1,10 @@
 mod collector;
+pub mod findings;
 mod input;
 pub mod line;
 pub mod model;
 pub mod parse;
+pub mod report;
 mod runs;
 pub mod stats;
+mod units;

@@ -2,7 +2,10 @@
 
 use std::fmt;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+use serde::Serialize;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Collector {
     G1,
     Parallel,
@@ -23,7 +26,8 @@ impl fmt::Display for Collector {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Kind {
     Young,
     Mixed,
@@ -34,7 +38,17 @@ pub enum Kind {
     Concurrent,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What `Event::time` counts from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Clock {
+    /// The start of the event's JVM run.
+    Uptime,
+    /// 1970-01-01 UTC.
+    UnixTime,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Heap {
     pub before_kb: u64,
     pub after_kb: u64,
@@ -42,12 +56,12 @@ pub struct Heap {
 }
 
 /// One completed pause or concurrent cycle.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Event {
     /// Which JVM lifetime this belongs to, counted from 1. GC ids repeat between runs.
     pub run: u32,
     pub gc_id: Option<u64>,
-    /// When it was logged, which is at its end: uptime in seconds, or Unix time without uptime.
+    /// When it was logged, which is at its end, in seconds by `Log::clock`.
     pub time: Option<f64>,
     pub kind: Kind,
     /// The event without its cause, such as `Pause Young (Normal)`.
@@ -79,6 +93,8 @@ pub struct Log {
     /// Measured time of each run, summed: from its first timestamp, or the start of its first
     /// pause if that is earlier, to its last timestamp. `None` without timestamps.
     pub wall_s: Option<f64>,
+    /// The clock of all event times. `None` if no event has one.
+    pub clock: Option<Clock>,
     pub events: Vec<Event>,
     pub stalls: u64,
     pub safepoints: Vec<Safepoint>,
