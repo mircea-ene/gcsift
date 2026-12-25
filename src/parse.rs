@@ -23,6 +23,8 @@ pub fn parse_files(paths: &[PathBuf]) -> Result<Log, Error> {
     let mut reader = Reader::new();
     for file in input::prepare(paths, &mut reader.log.warnings) {
         reader.run.start_file(file.name.clone());
+        reader.files += 1;
+        reader.is_file_start = true;
         input::open(&file.path)
             .map_err(Error::Io)
             .and_then(|mut r| reader.read(&mut *r, &file.name))
@@ -55,6 +57,11 @@ struct Reader {
     /// An untagged `Using G1` that waits for the next GC line to show whose it is.
     held_banner: Option<String>,
     saw_text: bool,
+    files: usize,
+    /// Whether the current file had none of the JVM's lines yet.
+    is_file_start: bool,
+    /// Whether a file has the end of one run and the start of the next.
+    runs_share_file: bool,
 }
 
 impl Reader {
@@ -81,6 +88,9 @@ impl Reader {
             settled_events: 0,
             held_banner: None,
             saw_text: false,
+            files: 0,
+            is_file_start: true,
+            runs_share_file: false,
         }
     }
 
@@ -163,7 +173,15 @@ impl Reader {
             };
             self.found_collector(found)?;
         }
-        self.event_line(l)
+        self.event_line(l)?;
+        self.note_settled_events();
+        Ok(())
+    }
+
+    fn note_settled_events(&mut self) {
+        if !self.run.is_in_doubt() {
+            self.settled_events = self.log.events.len();
+        }
     }
 
     /// Whether the line is the JVM's, so that its clock counts. Without tags, only GC ids,
@@ -209,12 +227,12 @@ impl Reader {
     fn banner(&mut self, l: &Line) -> Result<(), Error> {
         // Every JVM logs one before its first GC.
         if self.run.tagged.is_some() {
+            self.runs_share_file |= !self.is_file_start;
             let next = self.run.split_at_banner(l);
             self.next_run(next);
         }
         self.track_run(l);
-        self.run.settle();
-        self.run.headless = false;
+        self.run.starts_here();
         self.run.tagged.get_or_insert(l.has_gc_tag());
         match collector::from_banner(l.msg) {
             Some(found) => self.found_collector(found?),
@@ -226,6 +244,7 @@ impl Reader {
     /// show a restart.
     fn track_run(&mut self, l: &Line) {
         if self.run.uptime_went_back(l) {
+            self.runs_share_file |= !self.is_file_start;
             self.next_run(Run::new(true));
         } else if self.run.ids_went_back(l) {
             self.run.extend(l);
@@ -239,9 +258,8 @@ impl Reader {
             ));
         }
         self.run.extend(l);
-        if !self.run.is_in_doubt() {
-            self.settled_events = self.log.events.len();
-        }
+        self.is_file_start = false;
+        self.note_settled_events();
     }
 
     /// Starts a new run that began some lines ago, and moves the events since then to it.
@@ -330,12 +348,24 @@ impl Reader {
     /// with a pause starts before its first timestamp. A concurrent cycle does not count: the
     /// pauses during it are missing too if it began before the log.
     fn measure_runs(&mut self) {
+        // Such a file fits before and after others, and uptime alone does not show where.
+        let is_order_unknown =
+            self.files > 1 && self.runs_share_file && self.finished.iter().all(|run| !run.has_wall);
+        if is_order_unknown {
+            self.log.warnings.push(
+                "A file has the end of one JVM run and the start of another, so the order of the \
+                 files is not certain and run time may be wrong. Logging wall time too avoids \
+                 this: add the `time` decorator, as in `-Xlog:gc*:file=gc.log:time,uptime,level,tags`."
+                    .to_string(),
+            );
+        }
         let mut events = self.log.events.iter().peekable();
         for (number, run) in (1..).zip(&self.finished) {
             let first = events.peek().filter(|e| e.run == number);
             // On its own, a file from the middle of a rotated set is no surprise.
             if run.headless
                 && self.finished.len() > 1
+                && !is_order_unknown
                 && let Some(id) = first.and_then(|e| e.gc_id)
                 && id > 0
             {

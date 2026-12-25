@@ -631,6 +631,155 @@ fn lines_before_a_banner_belong_to_its_run() {
     }
 }
 
+/// A JVM's log from `start` to `end`, in seconds of one day, with a pause each minute. `clocks` is
+/// `wall`, `uptime` or `both`.
+fn jvm_log(clocks: &str, startup: &[&str], start: u32, end: u32) -> String {
+    let line = |at: u32, msg: &str| {
+        let (h, m, s) = (at / 3600, at / 60 % 60, at % 60);
+        let wall = format!("[2023-12-06T{h:02}:{m:02}:{s:02}.000+0000]");
+        let uptime = format!("[{}.005s]", at - start);
+        match clocks {
+            "wall" => wall + msg + "\n",
+            "uptime" => uptime + msg + "\n",
+            _ => wall + &uptime + msg + "\n",
+        }
+    };
+    let mut text: String = startup.iter().map(|msg| line(start, msg)).collect();
+    for (id, at) in (start + 60..end).step_by(60).enumerate() {
+        text += &line(at, &format!("[gc] GC({id}) {YOUNG}"));
+    }
+    text + &line(end, "[gc,heap,exit] Heap")
+}
+
+#[test]
+fn joined_logs_add_up_or_warn() {
+    let jdks: [&[&str]; 4] = [
+        &["[gc,heap] Heap region size: 1M", "[gc] Using G1"],
+        &["[gc] Using G1", "[gc,init] Version: 17"],
+        &[
+            "[gc,heap] Minimum heap 8388608",
+            "[gc] Using G1",
+            "[gc,init] Version: 17",
+        ],
+        &[
+            "[gc,init] CardTable entry size: 512",
+            "[gc] Using G1",
+            "[gc,init] Version: 25",
+        ],
+    ];
+    let first = (25_200, 28_800);
+    let seconds = [
+        ("disjoint", (32_400, 33_000)),
+        ("adjacent", (28_800, 29_400)),
+        ("overlapping", (28_500, 32_400)),
+        ("nested", (27_000, 27_600)),
+        ("equal", first),
+        ("no collection", (27_000, 27_030)),
+    ];
+    let mut wrong = Vec::new();
+    for clocks in ["wall", "uptime", "both"] {
+        for (jdk, startup) in jdks.iter().enumerate() {
+            for (how, second) in seconds {
+                let a = jvm_log(clocks, startup, first.0, first.1);
+                let b = jvm_log(clocks, startup, second.0, second.1);
+                let sum = log(&a).wall_s.unwrap() + log(&b).wall_s.unwrap();
+                for (order, x, y) in [("earlier first", &a, &b), ("later first", &b, &a)] {
+                    let one = log(&(x.clone() + y));
+                    let two = parse_texts(&[("x.log", x), ("y.log", y)]);
+                    for (files, joined) in [(1, one), (2, two)] {
+                        let wall = joined.wall_s.unwrap();
+                        let adds_up = joined.runs == 2 && (wall - sum).abs() < 1e-3;
+                        if !adds_up && joined.warnings.is_empty() {
+                            wrong.push(format!(
+                                "{clocks}, JDK {jdk}, {how}, {order}, {files} files: {wall}, not {sum}"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        wrong.is_empty(),
+        "{} wrong:\n{}",
+        wrong.len(),
+        wrong.join("\n")
+    );
+}
+
+#[test]
+fn overlapping_jvm_without_startup_lines_starts_when_its_clock_goes_back() {
+    let old = wall_lines(&[("07:00:00", "Using G1")])
+        + &wall_lines(&[("08:00:00", &format!("GC(50) {YOUNG}"))])
+        + &wall_lines(&[("09:00:00", &format!("GC(51) {YOUNG}"))]);
+    let new = wall_lines(&[("08:00:00", &format!("GC(3) {YOUNG}"))])
+        + &wall_lines(&[("08:30:00", &format!("GC(4) {YOUNG}"))]);
+    let log = log(&(old + &new));
+    assert_eq!(ids(&log), [(1, 50), (1, 51), (2, 3), (2, 4)]);
+    close(log.wall_s.unwrap(), 7200.0 + 1800.0005);
+}
+
+#[test]
+fn file_boundary_ends_a_killed_idle_jvm() {
+    // Its last lines have no GC id, so in one file they could be the next JVM's startup.
+    let idle = |time| wall_lines(&[(time, "Concurrent String Deduplication (1.0s)")]);
+    let old = wall_lines(&[("07:00:00", "Using G1")])
+        + &wall_lines(&[("07:05:00", &format!("GC(0) {YOUNG}"))])
+        + &idle("07:06:40")
+        + &idle("08:59:40");
+    for startup in [&["Using G1"][..], &["Heap region size: 1M", "Using G1"]] {
+        let lines: Vec<_> = startup.iter().map(|msg| ("09:00:00", *msg)).collect();
+        let new = wall_lines(&lines) + &wall_lines(&[("09:01:00", &format!("GC(0) {YOUNG}"))]);
+        let log = parse_texts(&[("a", &old), ("b", &new)]);
+        assert_eq!((log.runs, log.warnings.len()), (2, 0));
+        close(log.wall_s.unwrap(), 7180.0 + 60.0);
+    }
+
+    // A JVM that never collected, restarted twice, the last time within a file.
+    let start = |time| wall_lines(&[(time, "Using G1"), (time, "Heap address: 0x0")]);
+    let log = parse_texts(&[
+        ("a", &(start("07:00:00") + &idle("07:10:00"))),
+        (
+            "b",
+            &(start("08:00:00") + &start("09:00:00") + &idle("09:01:00")),
+        ),
+    ]);
+    assert_eq!(log.runs, 3);
+    close(log.wall_s.unwrap(), 600.0 + 60.0);
+}
+
+#[test]
+fn restart_within_a_file_of_a_set_with_uptime_only_is_reported() {
+    let safepoints = |from: u32, to: u32| -> String {
+        (from..to)
+            .map(|t| {
+                format!(
+                    "[{t}.500s][safepoint] Safepoint \"X\", Reaching safepoint: 1 ns, Total: 2 ns\n"
+                )
+            })
+            .collect()
+    };
+    // The new JVM ends before or after the uptime at which its first file began.
+    for end in [70, 200] {
+        let files = [
+            BANNER.to_string() + &safepoints(0, 50),
+            safepoints(50, 100),
+            safepoints(100, 120) + BANNER + &safepoints(0, 30),
+            safepoints(30, end),
+        ];
+        let shell = parse_texts(&[
+            ("gc.log", &files[3]),
+            ("gc.log.0", &files[2]),
+            ("gc.log.1", &files[0]),
+            ("gc.log.2", &files[1]),
+        ]);
+        let told = shell.warnings.iter().filter(|w| w.contains("`time`"));
+        assert_eq!(told.count(), 1, "{:?}", shell.warnings);
+        // In one file, the order is certain.
+        assert_eq!(log(&files.concat()).warnings, [""; 0]);
+    }
+}
+
 #[test]
 fn untagged_banner_needs_an_untagged_gc_line() {
     let tagged = |time: &str, id: u64| format!("[{time}][info][gc] GC({id}) {YOUNG}\n");

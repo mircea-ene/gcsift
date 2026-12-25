@@ -14,6 +14,10 @@ pub(crate) const MAX_JITTER_S: f64 = 0.1;
 /// The one exception is Serial, which can nest a full GC inside a young one.
 const MAX_PAUSE_ID_STEP: u64 = 1;
 
+/// How soon after the last line of one file the next file goes on if it was changed in the middle
+/// of a JVM's startup, which takes a few milliseconds.
+const MAX_STARTUP_STEP_S: f64 = 1.0;
+
 /// Pauses that are a whole collection, not a step of a concurrent cycle.
 const WHOLE_PAUSES: [&str; 4] = [
     "Pause Young",
@@ -64,6 +68,19 @@ struct FileStart {
     name: String,
     before: Clocks,
     since: Clocks,
+    /// Whether all its lines so far may be a JVM's startup.
+    is_startup: bool,
+}
+
+impl FileStart {
+    /// Whether a JVM whose banner has just been read has logged nothing before this file.
+    fn is_new_jvm(&self) -> bool {
+        let (Some(before), Some(since)) = (self.before.wall, self.since.wall) else {
+            return false;
+        };
+        let goes_on = (0.0..MAX_STARTUP_STEP_S).contains(&(since.first - before.last));
+        self.is_startup && !goes_on
+    }
 }
 
 #[derive(Default)]
@@ -82,21 +99,29 @@ pub(crate) struct Gap {
 /// Wall times that may belong to this run or, if the JVM has restarted, to the next one.
 struct Unsettled {
     last: f64,
-    /// The longest time without a line, where a restart is most likely.
-    silence: Span,
+    /// The time of the latest line, which is before `last` if the clock went back.
+    latest: f64,
+    /// The last line of this run and the first of the next one, if there was a restart.
+    restart: (f64, f64),
 }
 
 impl Unsettled {
     /// Adds a line at `now`; `last` is the time of the line before it.
+    ///
+    /// The restart is where the clock went back, because the JVMs ran at the same time or their
+    /// logs were joined in the wrong order. Otherwise it is at the longest time without a line.
     fn add(unsettled: &mut Option<Unsettled>, last: f64, now: f64) {
-        let silence = Span { first: last, last };
-        let u = unsettled.get_or_insert(Unsettled { last, silence });
-        if now - last > u.silence.last - u.silence.first {
-            u.silence = Span {
-                first: last,
-                last: now,
-            };
+        let u = unsettled.get_or_insert(Unsettled {
+            last,
+            latest: last,
+            restart: (last, last),
+        });
+        let (end, start) = u.restart;
+        let went_back = start < end;
+        if now < u.latest - MAX_JITTER_S || (!went_back && now - u.last > start - end) {
+            u.restart = (u.last, now);
         }
+        u.latest = now;
         u.last = u.last.max(now);
     }
 }
@@ -104,6 +129,7 @@ impl Unsettled {
 /// A run that has ended.
 pub(crate) struct FinishedRun {
     pub span: Option<Span>,
+    pub has_wall: bool,
     pub headless: bool,
 }
 
@@ -126,6 +152,7 @@ impl Run {
                 wall,
             },
             since: Clocks::default(),
+            is_startup: true,
         });
     }
 
@@ -167,9 +194,13 @@ impl Run {
 
     /// Adds the time of one of the JVM's lines.
     pub fn extend(&mut self, l: &Line) {
+        let is_exit = l.has_tag("exit") || l.msg == "Heap";
+        // No JVM collects or stops at a safepoint before its banner.
+        let may_be_startup = l.gc_id.is_none() && !l.has_tag("safepoint") && !is_exit;
         if let Some(file) = &mut self.file {
             Span::extend(&mut file.since.uptime, l.uptime);
             Span::extend(&mut file.since.wall, l.wall);
+            file.is_startup &= may_be_startup;
         }
         Span::extend(&mut self.uptime, l.uptime);
         if self.has_uptime(l) {
@@ -180,9 +211,6 @@ impl Run {
             Span::extend(&mut self.wall, l.wall);
             return;
         };
-        let is_exit = l.has_tag("exit") || l.msg == "Heap";
-        // No JVM collects or stops at a safepoint before its banner.
-        let may_be_startup = l.gc_id.is_none() && !l.has_tag("safepoint") && !is_exit;
         let is_settled = is_exit || (!may_be_startup && l.gc_id >= self.newest_id);
         if is_settled {
             self.settle();
@@ -206,35 +234,42 @@ impl Run {
     }
 
     /// Ends this run where the JVM that logs the banner `l` started, and returns the next run.
-    /// The lines before a banner come at once, so without uptime the start is after the longest
-    /// silence among them.
+    /// Without uptime, that is at the start of the file if the JVM has its own, or else at the
+    /// most likely place among the lines before the banner, which come at once.
     pub fn split_at_banner(&mut self, l: &Line) -> Run {
-        let mut next = Run::new(false);
-        self.file = None;
-        if !self.has_uptime(l) {
-            self.extend(l);
-            if let Some(Unsettled { silence, .. }) = self.startup.take() {
-                self.unsettled = None;
-                Span::extend(&mut self.wall, Some(silence.first));
-                Span::extend(&mut next.wall, Some(silence.last));
-            }
+        if self.has_uptime(l) {
+            return Run::new(false);
         }
-        next
+        self.extend(l);
+        self.unsettled = self.startup.take();
+        self.file = self.file.take().filter(FileStart::is_new_jvm);
+        Run {
+            headless: false,
+            ..self.split()
+        }
     }
 
     /// Ends this run where the next one, which it returns, must have started: at the start of the
-    /// current file, or else at the longest recent silence.
+    /// current file, or else at the most likely place among the recent lines.
     pub fn split(&mut self) -> Run {
         let mut next = Run::new(true);
         let unsettled = self.unsettled.take();
         if let Some(file) = self.file.take() {
             (self.uptime, self.wall) = (file.before.uptime, file.before.wall);
             (next.uptime, next.wall) = (file.since.uptime, file.since.wall);
-        } else if let Some(Unsettled { silence, .. }) = unsettled {
-            Span::extend(&mut self.wall, Some(silence.first));
-            Span::extend(&mut next.wall, Some(silence.last));
+        } else if let Some(Unsettled { restart, .. }) = unsettled {
+            Span::extend(&mut self.wall, Some(restart.0));
+            Span::extend(&mut next.wall, Some(restart.1));
         }
         next
+    }
+
+    /// Notes the JVM's banner. The run surely started in this file, so the file's start is no
+    /// longer where it may turn out to end.
+    pub fn starts_here(&mut self) {
+        self.settle();
+        self.file = None;
+        self.headless = false;
     }
 
     /// Whether the latest lines may turn out to belong to the next run.
@@ -251,6 +286,7 @@ impl Run {
         self.settle();
         FinishedRun {
             span: self.uptime.or(self.wall),
+            has_wall: self.wall.is_some(),
             headless: self.headless,
         }
     }
