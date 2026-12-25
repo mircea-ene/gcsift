@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use flate2::bufread::MultiGzDecoder;
 
-use crate::line::{records, strip_escapes};
+use crate::line::{parse_digits, records, strip_escapes};
 use crate::model::Error;
 use crate::runs::{MAX_JITTER_S, Span};
 
@@ -17,6 +17,13 @@ const UTF16_MARKS: [&[u8]; 2] = [b"\xff\xfe", b"\xfe\xff"];
 
 /// How much of a file's end is searched for its last timestamp before all of it is read.
 const TAIL_BYTES: u64 = 64 * 1024;
+
+/// Longest line that is read. The JVM's are a few hundred bytes; hostile or binary input has
+/// lines of any length.
+const MAX_LINE_BYTES: u64 = 64 * 1024;
+
+/// How many GC ids from a file's start are kept. The first may be of an older concurrent cycle.
+const START_IDS: usize = 4;
 
 pub(crate) struct Input {
     pub path: PathBuf,
@@ -66,59 +73,152 @@ pub(crate) fn prepare(paths: &[PathBuf], warnings: &mut Vec<String>) -> Vec<Inpu
 }
 
 /// The JVM reuses the numbers of rotated files, so only their content shows which is oldest.
-/// Files that overlap in time come from different JVMs, and then the given order stays.
+/// The given order stays where that does not tell.
 fn in_time_order(files: Vec<Input>, warnings: &mut Vec<String>) -> Vec<Input> {
     // Reading a pipe to look at its times would use it up.
     let regular = |file: &Input| file.path.metadata().is_ok_and(|m| m.is_file());
     if files.len() < 2 || !files.iter().all(regular) {
         return files;
     }
-    let clocks: Vec<Option<Clocks>> = files.iter().map(|f| Clocks::of(&f.path)).collect();
     // A file without any text, such as one the JVM has only just opened, fits anywhere.
-    let spans = |clock: fn(&Clocks) -> Option<Span>| {
-        let timed = clocks.iter().enumerate();
-        timed
-            .filter_map(|(at, clocks)| Some((at, clocks.as_ref()?)))
-            .map(|(at, clocks)| Some((at, clock(clocks)?)))
-            .collect::<Option<Vec<(usize, Span)>>>()
-    };
-    let Some(mut spans) = spans(|c| c.wall).or_else(|| spans(|c| c.uptime)) else {
+    let excerpts: Vec<Excerpt> = files
+        .iter()
+        .enumerate()
+        .filter_map(|(at, file)| Excerpt::of(&file.path, at))
+        .collect();
+    let (order, one_jvm) = if excerpts.iter().all(|e| e.wall.is_some()) {
+        (order_by_wall(&excerpts), true)
+    } else if excerpts.iter().all(|e| e.uptime.is_some()) {
+        order_by_uptime(&excerpts, rotation_numbers(&files).as_deref())
+    } else {
         return files;
     };
-    if spans.is_sorted_by(|(_, a), (_, b)| a.first <= b.first) {
-        return files;
-    }
-    spans.sort_by(|(_, a), (_, b)| a.first.total_cmp(&b.first));
-    let restarts_inside = |s: &Span| s.last < s.first - MAX_JITTER_S;
-    let overlap = |pair: &[(usize, Span)]| pair[1].1.first < pair[0].1.last - MAX_JITTER_S;
-    if spans.iter().any(|(_, s)| restarts_inside(s)) || spans.windows(2).any(overlap) {
+    if order.is_sorted() {
         return files;
     }
 
     let mut files: Vec<Option<Input>> = files.into_iter().map(Some).collect();
-    let ordered: Vec<Input> = spans
-        .iter()
-        .filter_map(|(at, _)| files[*at].take())
-        .collect();
+    let ordered: Vec<Input> = order.iter().filter_map(|&at| files[at].take()).collect();
     let names: Vec<&str> = ordered.iter().map(|f| f.name.as_str()).collect();
-    warnings.push(format!(
-        "The files were read in time order: {}.",
-        names.join(", ")
-    ));
+    let how = if one_jvm {
+        "The files were read in time order"
+    } else {
+        "The files come from several JVM runs and were read in this order"
+    };
+    warnings.push(format!("{how}: {}.", names.join(", ")));
     ordered
 }
 
-/// The first and last time in a file, for each clock that the JVM's lines carry.
-#[derive(Default)]
-struct Clocks {
-    uptime: Option<Span>,
-    wall: Option<Span>,
+/// Positions in time order, or as given if the files overlap in time.
+fn order_by_wall(excerpts: &[Excerpt]) -> Vec<usize> {
+    let mut spans: Vec<(usize, Span)> = excerpts
+        .iter()
+        .filter_map(|e| Some((e.at, e.wall?)))
+        .collect();
+    spans.sort_by(|(_, a), (_, b)| a.first.total_cmp(&b.first));
+    let is_backward = |s: &Span| s.last < s.first - MAX_JITTER_S;
+    let overlap = |pair: &[(usize, Span)]| pair[1].1.first < pair[0].1.last - MAX_JITTER_S;
+    if spans.iter().any(|(_, s)| is_backward(s)) || spans.windows(2).any(overlap) {
+        return excerpts.iter().map(|e| e.at).collect();
+    }
+    spans.iter().map(|(at, _)| *at).collect()
 }
 
-impl Clocks {
+/// Positions in order, and whether all files seem to be from one JVM.
+///
+/// Every JVM starts its uptime again, so files are first joined where both uptime and GC ids go
+/// on without a gap. `numbers` are the files' places in a rotated set.
+fn order_by_uptime(excerpts: &[Excerpt], numbers: Option<&[u64]>) -> (Vec<usize>, bool) {
+    // A restarted JVM that does the same work fills files alike. Then the numbers decide.
+    let is_next = |a: &Excerpt, b: &Excerpt| numbers.is_some_and(|n| n[b.at] == n[a.at] + 1);
+    let mut sorted: Vec<(&Excerpt, Span)> = excerpts
+        .iter()
+        .filter_map(|e| Some((e, e.uptime?)))
+        .collect();
+    if sorted.iter().any(|(_, s)| s.last < s.first - MAX_JITTER_S) {
+        return (excerpts.iter().map(|e| e.at).collect(), false);
+    }
+    sorted.sort_by(|(_, a), (_, b)| a.first.total_cmp(&b.first));
+
+    let mut chains: Vec<Vec<(&Excerpt, Span)>> = Vec::new();
+    for (file, span) in sorted {
+        let before =
+            chains
+                .iter_mut()
+                .filter_map(|chain| {
+                    let (last, last_span) = *chain.last()?;
+                    (last_span.last - MAX_JITTER_S <= span.first && file.continues(last))
+                        .then_some((chain, is_next(last, file), last_span.last))
+                })
+                .max_by(|(_, a_next, a), (_, b_next, b)| a_next.cmp(b_next).then(a.total_cmp(b)));
+        match before {
+            Some((chain, ..)) => chain.push((file, span)),
+            None => chains.push(vec![(file, span)]),
+        }
+    }
+
+    let newest = numbers.and_then(|n| (0..n.len()).max_by_key(|&at| n[at]));
+    let is_current = |chain: &Vec<(&Excerpt, Span)>| {
+        let last = chain.last().map(|(file, _)| file.at);
+        last.is_some() && last == newest
+    };
+    // With gaps, files are missing or there are several JVMs. Only if the current file also comes
+    // last can the gaps be one JVM's.
+    let gap_fits = |pair: &[Vec<(&Excerpt, Span)>]| {
+        let (Some((a, a_span)), Some((b, b_span))) = (pair[0].last(), pair[1].first()) else {
+            return false;
+        };
+        a_span.last - MAX_JITTER_S <= b_span.first
+            && b.first_ids.iter().max() > a.newest_id.as_ref()
+    };
+    let one_jvm = chains.len() < 2
+        || (chains.last().is_some_and(is_current) && chains.windows(2).all(gap_fits));
+    if !one_jvm {
+        chains.sort_by_key(|chain| {
+            let given = chain.iter().map(|(file, _)| file.at).min();
+            (is_current(chain), given)
+        });
+    }
+    let order = chains.iter().flatten().map(|(file, _)| file.at).collect();
+    (order, one_jvm)
+}
+
+/// The numbers of a rotated set: `gc.log.<number>` and one `gc.log`, which the JVM is writing or
+/// wrote last and which gets the highest number here. `None` if the names are not like that.
+/// Any of the files may have been compressed since.
+fn rotation_numbers(files: &[Input]) -> Option<Vec<u64>> {
+    let names: Vec<String> = files
+        .iter()
+        .map(|f| Some(f.path.file_name()?.to_string_lossy().into_owned()))
+        .collect::<Option<_>>()?;
+    let names: Vec<&str> = names
+        .iter()
+        .map(|name| name.strip_suffix(".gz").unwrap_or(name))
+        .collect();
+    let base = *names.iter().min_by_key(|name| name.len())?;
+    let numbers: Vec<Option<u64>> = names
+        .iter()
+        .map(|name| parse_digits(name.strip_prefix(base)?.strip_prefix('.')?))
+        .collect();
+    let next = numbers.iter().flatten().max()?.checked_add(1)?;
+    // Exactly one file is the current one, and all others are numbered.
+    let is_ring = numbers.iter().filter(|n| n.is_none()).count() == 1;
+    is_ring.then(|| numbers.iter().map(|n| n.unwrap_or(next)).collect())
+}
+
+/// What a look at both ends of a file shows of its place among others.
+struct Excerpt {
+    /// Its position in the given order.
+    at: usize,
+    uptime: Option<Span>,
+    wall: Option<Span>,
+    first_ids: Vec<u64>,
+    newest_id: Option<u64>,
+}
+
+impl Excerpt {
     /// `None` for an empty file. Errors are left to the real read, which reports them.
-    fn of(path: &Path) -> Option<Clocks> {
-        let mut clocks = Clocks::default();
+    fn of(path: &Path, at: usize) -> Option<Excerpt> {
         let mut file = BufReader::new(File::open(path).ok()?);
         let (is_empty, is_gzip) = {
             let start = file.fill_buf().ok()?;
@@ -128,56 +228,129 @@ impl Clocks {
             return None;
         }
         if is_gzip {
-            clocks.scan(&mut BufReader::new(MultiGzDecoder::new(file)), false);
-            return Some(clocks);
+            return Some(Self::scan(
+                &mut BufReader::new(MultiGzDecoder::new(file)),
+                at,
+                false,
+            ));
         }
 
-        clocks.scan(&mut file, true);
-        let mut tail = Clocks::default();
+        let mut excerpt = Self::scan(&mut file, at, true);
         let tail_at = file
             .get_ref()
             .metadata()
             .map_or(0, |m| m.len().saturating_sub(TAIL_BYTES));
-        if file.seek(SeekFrom::Start(tail_at)).is_ok() {
-            tail.scan(&mut file, false);
-        }
-        if tail.is_empty() && tail_at > 0 && file.rewind().is_ok() {
-            tail.scan(&mut file.take(tail_at), false);
+        file.seek(SeekFrom::Start(tail_at)).ok()?;
+        let mut tail = Self::scan(&mut file, at, false);
+        if !tail.has_clock() && tail_at > 0 && file.rewind().is_ok() {
+            tail = Self::scan(&mut file.take(tail_at), at, false);
         }
         for (span, tail) in [
-            (&mut clocks.uptime, tail.uptime),
-            (&mut clocks.wall, tail.wall),
+            (&mut excerpt.uptime, tail.uptime),
+            (&mut excerpt.wall, tail.wall),
         ] {
             if let (Some(span), Some(tail)) = (span, tail) {
                 span.last = tail.last;
             }
         }
-        Some(clocks)
+        excerpt.newest_id = tail.newest_id.or(excerpt.newest_id);
+        Some(excerpt)
     }
 
-    fn is_empty(&self) -> bool {
-        self.uptime.is_none() && self.wall.is_none()
+    fn has_clock(&self) -> bool {
+        self.uptime.is_some() || self.wall.is_some()
     }
 
-    /// Notes the time of every line that is surely the JVM's, or only of the first such line.
-    fn scan(&mut self, r: &mut dyn BufRead, only_first: bool) {
-        let mut buffer = Vec::new();
-        while r.read_until(b'\n', &mut buffer).is_ok_and(|n| n > 0) {
-            let text = String::from_utf8_lossy(&buffer);
+    /// Whether its GC ids go on where those of `other` end. One GC's lines may be in both.
+    fn continues(&self, other: &Excerpt) -> bool {
+        other.newest_id.is_some_and(|newest| {
+            self.first_ids
+                .iter()
+                .any(|&id| id == newest || id == newest + 1)
+        })
+    }
+
+    /// Notes times and ids of the lines that are surely the JVM's: of all, or of enough at the
+    /// start to show when the file begins and with which ids.
+    fn scan(r: &mut dyn BufRead, at: usize, only_start: bool) -> Excerpt {
+        let mut excerpt = Excerpt {
+            at,
+            uptime: None,
+            wall: None,
+            first_ids: Vec::new(),
+            newest_id: None,
+        };
+        let mut line = RawLine::default();
+        let mut bytes_read = 0;
+        while line.read(r).is_ok_and(|more| more) {
+            if line.is_too_long {
+                continue;
+            }
+            let text = String::from_utf8_lossy(&line.bytes);
             for (_, l) in records(&strip_escapes(&text)) {
-                if l.gc_id.is_some() || l.has_gc_tag() {
-                    for (span, time) in [(&mut self.uptime, l.uptime), (&mut self.wall, l.wall)] {
-                        if let Some(t) = time {
-                            span.get_or_insert(Span { first: t, last: t }).last = t;
-                        }
+                if l.gc_id.is_none() && !l.has_gc_tag() {
+                    continue;
+                }
+                for (span, time) in [(&mut excerpt.uptime, l.uptime), (&mut excerpt.wall, l.wall)] {
+                    if let Some(t) = time {
+                        span.get_or_insert(Span { first: t, last: t }).last = t;
                     }
                 }
+                if let Some(id) = l.gc_id {
+                    if excerpt.first_ids.len() < START_IDS && !excerpt.first_ids.contains(&id) {
+                        excerpt.first_ids.push(id);
+                    }
+                    excerpt.newest_id = excerpt.newest_id.max(Some(id));
+                }
             }
-            if only_first && !self.is_empty() {
-                return;
+            bytes_read += line.bytes.len() as u64;
+            if only_start
+                && excerpt.has_clock()
+                && (excerpt.first_ids.len() == START_IDS || bytes_read > TAIL_BYTES)
+            {
+                break;
             }
-            buffer.clear();
         }
+        excerpt
+    }
+}
+
+/// One line as read, up to a limit. The buffer is reused.
+#[derive(Default)]
+pub(crate) struct RawLine {
+    /// The line, or its first part if it is too long.
+    pub bytes: Vec<u8>,
+    pub is_too_long: bool,
+    /// Whether a line that is too long has a GC record anywhere.
+    pub has_gc_record: bool,
+}
+
+impl RawLine {
+    /// Reads the next line, and drops what exceeds the limit. Returns `false` at the end. After
+    /// an error, `bytes` holds what was read before it.
+    pub fn read(&mut self, r: &mut dyn BufRead) -> io::Result<bool> {
+        self.bytes.clear();
+        self.is_too_long = false;
+        self.has_gc_record = false;
+        let is_part =
+            |bytes: &[u8]| bytes.len() as u64 >= MAX_LINE_BYTES && !bytes.ends_with(b"\n");
+        r.take(MAX_LINE_BYTES).read_until(b'\n', &mut self.bytes)?;
+        if !is_part(&self.bytes) {
+            return Ok(!self.bytes.is_empty());
+        }
+
+        self.is_too_long = true;
+        const RECORD: &[u8] = b"] GC(";
+        let has_record = |bytes: &[u8]| bytes.windows(RECORD.len()).any(|w| w == RECORD);
+        self.has_gc_record = has_record(&self.bytes);
+        // Each part begins with the end of the one before, which may hold half of a record.
+        let mut part = self.bytes.clone();
+        while is_part(&part) {
+            part.drain(..part.len() - (RECORD.len() - 1));
+            r.take(MAX_LINE_BYTES).read_until(b'\n', &mut part)?;
+            self.has_gc_record |= has_record(&part);
+        }
+        Ok(true)
     }
 }
 

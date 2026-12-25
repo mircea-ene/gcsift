@@ -82,7 +82,8 @@ pub struct Log {
     pub events: Vec<Event>,
     pub stalls: u64,
     pub safepoints: Vec<Safepoint>,
-    /// Lines that look like a completed pause or concurrent phase but match no rule.
+    /// Lines that look like a completed pause or concurrent phase but match no rule, and GC lines
+    /// too long to read.
     pub unrecognized: u64,
     /// Doubts about the input, as plain sentences for the user.
     pub warnings: Vec<String>,

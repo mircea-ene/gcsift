@@ -45,13 +45,38 @@ pub(crate) struct Run {
     wall: Option<Span>,
     /// Whether this JVM prints GC tags. `None` until its banner or first line with a GC id.
     pub tagged: Option<bool>,
-    pub newest_id: Option<u64>,
+    newest_id: Option<u64>,
     /// The older id of the latest line, if that line did not have the newest id.
     older_id: Option<u64>,
     /// Lines after the last one that is surely of this run. Used only without uptime.
     unsettled: Option<Unsettled>,
+    /// The current file, until its first new GC id shows that it continues this run.
+    file: Option<FileStart>,
+    /// The first line tagged `init`, up to its colon.
+    first_init: Option<String>,
     /// Whether it began without a banner or other startup line.
     pub headless: bool,
+}
+
+/// The clocks on both sides of a file boundary. A JVM that is restarted may go on in the next
+/// file of a rotated set, whose first line can have any uptime.
+struct FileStart {
+    name: String,
+    before: Clocks,
+    since: Clocks,
+}
+
+#[derive(Default)]
+struct Clocks {
+    uptime: Option<Span>,
+    wall: Option<Span>,
+}
+
+/// GC ids that are missing between two files.
+pub(crate) struct Gap {
+    pub file: String,
+    pub from: u64,
+    pub to: u64,
 }
 
 /// Wall times that may belong to this run or, if the JVM has restarted, to the next one.
@@ -75,12 +100,33 @@ impl Run {
         }
     }
 
+    pub fn start_file(&mut self, name: String) {
+        self.settle();
+        self.file = Some(FileStart {
+            name,
+            before: Clocks {
+                uptime: self.uptime,
+                wall: self.wall,
+            },
+            since: Clocks::default(),
+        });
+    }
+
     pub fn uptime_went_back(&self, l: &Line) -> bool {
         matches!((l.uptime, self.uptime),
             (Some(now), Some(seen)) if now < seen.last - MAX_JITTER_S)
     }
 
-    /// Recognizes a restart by its GC ids, for logs that have no uptime.
+    /// Whether an `init` line belongs to the startup of another JVM: these come before the first
+    /// GC, and none is logged twice. JDK 25 logs the first one before its banner.
+    pub fn starts_up_again(&self, l: &Line) -> bool {
+        // Startup lines have no GC id; checking that first saves time on all others.
+        l.gc_id.is_none()
+            && l.has_tag("init")
+            && (self.newest_id.is_some() || self.first_init.as_deref() == Some(label(l.msg)))
+    }
+
+    /// Recognizes a restart by its GC ids. Within a file that has uptime, uptime shows it.
     pub fn ids_went_back(&mut self, l: &Line) -> bool {
         let (Some(id), Some(newest)) = (l.gc_id, self.newest_id) else {
             return false;
@@ -93,7 +139,18 @@ impl Run {
         let two_older = self.older_id.replace(id).is_some_and(|older| older != id);
         let old_pause = newest - id > MAX_PAUSE_ID_STEP
             && WHOLE_PAUSES.iter().any(|pause| l.msg.starts_with(pause));
-        !self.has_uptime(l) && (two_older || old_pause)
+        (self.file.is_some() || !self.has_uptime(l)) && (two_older || old_pause)
+    }
+
+    /// Notes a GC id. Ids rise by one, so a jump between two files means that lines are missing.
+    pub fn note_id(&mut self, id: u64) -> Option<Gap> {
+        if self.newest_id.is_some_and(|newest| id <= newest) {
+            return None;
+        }
+        let from = self.newest_id.replace(id);
+        let file = self.file.take()?.name;
+        let from = from.filter(|newest| id > newest + 1)?;
+        Some(Gap { file, from, to: id })
     }
 
     fn has_uptime(&self, l: &Line) -> bool {
@@ -102,6 +159,13 @@ impl Run {
 
     /// Adds the time of one of the JVM's lines.
     pub fn extend(&mut self, l: &Line) {
+        if let Some(file) = &mut self.file {
+            Span::extend(&mut file.since.uptime, l.uptime);
+            Span::extend(&mut file.since.wall, l.wall);
+        }
+        if self.newest_id.is_none() && self.first_init.is_none() && l.has_tag("init") {
+            self.first_init = Some(label(l.msg).to_string());
+        }
         Span::extend(&mut self.uptime, l.uptime);
         let is_settled = self.has_uptime(l)
             || self.newest_id.is_none()
@@ -135,15 +199,29 @@ impl Run {
         Span::extend(&mut self.wall, last);
     }
 
-    /// Ends this run before its longest recent silence, and returns when the next one starts.
-    pub fn split_at_silence(&mut self) -> Option<f64> {
-        let silence = self.unsettled.take()?.silence;
-        Span::extend(&mut self.wall, Some(silence.first));
-        Some(silence.last)
+    /// Ends this run where the next one, which it returns, must have started: at the start of the
+    /// current file, or else at the longest recent silence.
+    pub fn split(&mut self) -> Run {
+        let mut next = Run::new(true);
+        let unsettled = self.unsettled.take();
+        if let Some(file) = self.file.take() {
+            (self.uptime, self.wall) = (file.before.uptime, file.before.wall);
+            (next.uptime, next.wall) = (file.since.uptime, file.since.wall);
+        } else if let Some(Unsettled { silence, .. }) = unsettled {
+            Span::extend(&mut self.wall, Some(silence.first));
+            Span::extend(&mut next.wall, Some(silence.last));
+        }
+        next
     }
 
-    pub fn start_wall_at(&mut self, time: f64) {
-        Span::extend(&mut self.wall, Some(time));
+    /// Whether the latest lines may turn out to belong to the next run.
+    pub fn is_in_doubt(&self) -> bool {
+        self.unsettled.is_some() || self.file.is_some()
+    }
+
+    /// When it started, by the clock that events use.
+    pub fn start(&self) -> Option<f64> {
+        self.uptime.or(self.wall).map(|span| span.first)
     }
 
     pub fn finish(mut self) -> FinishedRun {
@@ -153,4 +231,9 @@ impl Run {
             headless: self.headless,
         }
     }
+}
+
+/// `Version` of `Version: 25.0.1+8 (release)`.
+fn label(msg: &str) -> &str {
+    msg.split_once(':').map_or(msg, |(label, _)| label)
 }

@@ -5,6 +5,10 @@ use std::borrow::Cow;
 /// Values this large are epoch wall time, not uptime (10^11 ms).
 const EPOCH_MIN_SECS: f64 = 1e8;
 
+/// `time`, `utctime`, `uptime`, `timemillis`, `uptimemillis`, `timenanos`, `uptimenanos`,
+/// `hostname`, `pid`, `tid`, `level` and `tags`. The JVM prints each at most once.
+const MAX_DECORATORS: usize = 12;
+
 /// One log line. Text fields borrow from the input.
 #[derive(Debug)]
 pub struct Line<'a> {
@@ -45,6 +49,8 @@ pub fn parse_line(raw: &str) -> Line<'_> {
 ///
 /// Text before the first record is left out. A line without records is returned whole.
 pub(crate) fn records(raw: &str) -> impl Iterator<Item = (&str, Line<'_>)> {
+    // Otherwise the end would be trimmed again for every record.
+    let raw = raw.trim_end();
     let (l, decorators) = split_decorators(raw);
     let is_record = l.level.is_some() || l.has_gc_tag() || l.has_clock() || l.gc_id.is_some();
     // An application can quote a GC line, so a level or GC tag is required after other text.
@@ -69,12 +75,20 @@ pub(crate) fn records(raw: &str) -> impl Iterator<Item = (&str, Line<'_>)> {
     })
 }
 
-/// Finds the first decorators in `text` from byte `from` on that `accept` approves of.
+/// Finds the first decorators in `text` from byte `from` on that `accept` approves of, which must
+/// look only at level and tags. Takes linear time, because logs can hold any text.
 fn find_record(text: &str, from: usize, accept: impl Fn(&Line) -> bool) -> Option<usize> {
-    text[from..]
-        .match_indices('[')
-        .map(|(at, _)| from + at)
-        .find(|&at| accept(&parse_line(&text[at..])))
+    let mut at = from;
+    loop {
+        at += text[at..].find('[')?;
+        let (l, len, count) = decorators(&text[at..]);
+        if accept(&l) {
+            return Some(at);
+        }
+        // What a whole group of decorators lacks, its later part lacks too.
+        let is_whole = (1..MAX_DECORATORS).contains(&count);
+        at += if is_whole { len } else { 1 };
+    }
 }
 
 /// Removes terminal escape sequences such as `ESC[32m`.
@@ -97,6 +111,21 @@ pub(crate) fn strip_escapes(text: &str) -> Cow<'_, str> {
 
 /// Parses a line and also returns the length of its decorators.
 fn split_decorators(raw: &str) -> (Line<'_>, usize) {
+    let (mut line, len, _) = decorators(raw);
+    line.msg = raw[len..].trim();
+    if let Some(rest) = line.msg.strip_prefix("GC(")
+        && let Some(end) = rest.find(|c: char| !c.is_ascii_digit())
+        && let Some(msg) = rest[end..].strip_prefix(')')
+        && let Some(id) = parse_digits(&rest[..end])
+    {
+        line.gc_id = Some(id);
+        line.msg = msg.trim_start();
+    }
+    (line, len)
+}
+
+/// Reads the decorators that `raw` starts with. Returns their length and number too.
+fn decorators(raw: &str) -> (Line<'_>, usize, usize) {
     let mut line = Line {
         uptime: None,
         wall: None,
@@ -107,13 +136,13 @@ fn split_decorators(raw: &str) -> (Line<'_>, usize) {
     };
     let mut uptime_rank = 0;
     let mut rest = raw;
+    let mut count = 0;
 
     // Decorators are adjacent; the first space ends them, so a message may start with `[`.
-    while let Some((inner, after)) = rest.strip_prefix('[').and_then(|r| r.split_once(']')) {
-        let value = inner.trim();
-        if !is_decorator_shaped(value) {
-            break;
-        }
+    while count < MAX_DECORATORS
+        && let Some((value, after)) = split_decorator(rest)
+    {
+        count += 1;
         rest = after;
         if let Some((secs, rank)) = parse_clock(value) {
             if secs >= EPOCH_MIN_SECS {
@@ -138,21 +167,20 @@ fn split_decorators(raw: &str) -> (Line<'_>, usize) {
         }
     }
 
-    line.msg = rest.trim();
-    if let Some((id, msg)) = line.msg.strip_prefix("GC(").and_then(|r| r.split_once(')'))
-        && let Some(id) = parse_digits(id)
-    {
-        line.gc_id = Some(id);
-        line.msg = msg.trim_start();
-    }
-    (line, raw.len() - rest.len())
+    (line, raw.len() - rest.len(), count)
 }
 
-fn is_decorator_shaped(value: &str) -> bool {
-    !value.is_empty()
-        && value
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"._,:+-".contains(&b))
+/// Takes `[value]` off `text`. Reads no further than the first byte that no decorator has.
+fn split_decorator(text: &str) -> Option<(&str, &str)> {
+    let inner = text.strip_prefix('[')?;
+    let end = inner
+        .bytes()
+        .position(|b| {
+            !matches!(b, b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'.' | b'_' | b',' | b':' | b'+' | b'-' | b' ')
+        })?;
+    let after = inner[end..].strip_prefix(']')?;
+    let value = inner[..end].trim();
+    (!value.is_empty() && !value.contains(' ')).then_some((value, after))
 }
 
 /// Excludes pids, tids and most hostnames.
@@ -287,6 +315,12 @@ mod tests {
                 vec!["[0.1s][gc] X", "[0.2s][gc] Y"],
             ),
             ("[0.1s][gc] X [info] Y", vec!["[0.1s][gc] X [info] Y"]),
+            ("[a [b][c]x[[gc] X", vec!["[gc] X"]),
+            // Too many brackets for one record.
+            (
+                "[a][a][a][a][a][a][a][a][a][a][a][a][a][gc] X",
+                vec!["[a][gc] X"],
+            ),
         ] {
             let found: Vec<_> = records(raw).map(|(record, _)| record).collect();
             assert_eq!(found, expected, "{raw}");

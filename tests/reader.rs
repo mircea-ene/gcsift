@@ -127,23 +127,103 @@ fn overlapping_files_keep_the_given_order() {
     assert_eq!((log.runs, log.warnings.len()), (2, 0));
 }
 
+/// Pauses `ids`, evenly spread from `from` to `to` seconds of uptime.
+fn pauses(from: f64, to: f64, ids: std::ops::RangeInclusive<u64>) -> String {
+    let step = (to - from) / (ids.end() - ids.start()) as f64;
+    let first = *ids.start();
+    let events: Vec<_> = ids
+        .map(|id| (from + (id - first) as f64 * step, id))
+        .collect();
+    uptime_lines(&events)
+}
+
+const BANNER: &str = "[0.010s][gc] Using G1\n";
+
 #[test]
-fn files_that_cannot_be_ordered_are_reported() {
-    // Two JVMs wrote one ring of files, and uptime does not tell them apart.
-    let first = format!("[0.005s][gc] Using G1\n{}", uptime_lines(&[(9.0, 0)]));
-    let second = format!("[0.004s][gc] Using G1\n{}", uptime_lines(&[(5.0, 0)]));
-    let second_end = uptime_lines(&[(6.0, 1)]);
-    let log = parse_texts(&[
-        ("gc.log", &second_end),
-        ("gc.log.0", &first),
-        ("gc.log.1", &second),
-    ]);
-    assert_eq!(log.runs, 3);
+fn restarted_jvm_in_a_ring_of_files_with_uptime_only() {
+    let new = BANNER.to_string() + &pauses(4.0, 400.0, 0..=100);
+    let old_end = pauses(510.0, 1000.0, 51..=100);
+    let old_start = BANNER.to_string() + &pauses(1.0, 500.0, 0..=50);
+    let shell = [
+        ("h.log", new.as_str()),
+        ("h.log.0", old_end.as_str()),
+        ("h.log.1", old_start.as_str()),
+    ];
+    let log = parse_texts(&shell);
+    assert_eq!(log.runs, 2);
+    close(log.wall_s.unwrap(), 1399.98);
+    assert_eq!(ids(&log)[100..102], [(1, 100), (2, 0)]);
     assert_eq!(
         log.warnings,
-        ["Run 1 begins at GC(1) without its startup lines. \
-          Earlier collections are missing, or the files are out of order."]
+        [
+            "The files come from several JVM runs and were read in this order: \
+          h.log.1, h.log.0, h.log."
+        ]
     );
+    let ordered = parse_texts(&[shell[2], shell[1], shell[0]]);
+    assert_eq!((ordered.wall_s, ordered.warnings.len()), (log.wall_s, 0));
+
+    // The file being written is the newest, so these ids do not make it the older JVM's start.
+    let new = BANNER.to_string() + &pauses(4.0, 400.0, 0..=40);
+    let log = parse_texts(&[("h.log", &new), ("h.log.0", &old_end)]);
+    assert_eq!((log.runs, ids(&log)[0]), (2, (1, 51)));
+    close(log.wall_s.unwrap(), 490.0005 + 399.99);
+}
+
+#[test]
+fn equal_jvms_in_a_ring_are_told_apart_by_file_number() {
+    // The same work after a restart fills files at the same uptimes and GC ids.
+    let start = BANNER.to_string() + &pauses(1.0, 100.0, 0..=50);
+    let middle = pauses(101.0, 200.0, 51..=100);
+    let end = pauses(201.0, 300.0, 101..=150);
+    let log = parse_texts(&[
+        ("gc.log", &end),
+        ("gc.log.0", &start),
+        ("gc.log.1", &middle),
+        ("gc.log.2", &end),
+        ("gc.log.3", &start),
+        ("gc.log.4", &middle),
+    ]);
+    assert_eq!(log.runs, 2);
+    assert_eq!(
+        log.warnings,
+        [
+            "The files come from several JVM runs and were read in this order: \
+          gc.log.0, gc.log.1, gc.log.2, gc.log.3, gc.log.4, gc.log."
+        ]
+    );
+}
+
+#[test]
+fn files_of_two_jvms_are_not_sorted_into_one_run() {
+    let old = pauses(510.0, 1000.0, 51..=100);
+    for newest in [40, 100] {
+        let new = BANNER.to_string() + &pauses(4.0, 400.0, 0..=newest);
+        let log = parse_texts(&[("a.old", &old), ("n.log", &new)]);
+        assert_eq!((log.runs, ids(&log)[0]), (2, (1, 51)), "{newest}");
+        close(log.wall_s.unwrap(), 490.0005 + 399.99);
+        assert_eq!(
+            log.warnings,
+            ["Run 1 begins at GC(51) without its startup lines. \
+              Earlier collections are missing, or the files are out of order."]
+        );
+    }
+}
+
+#[test]
+fn falling_ids_at_a_file_start_are_a_restart_even_if_uptime_rises() {
+    let first = BANNER.to_string() + &pauses(1.0, 100.0, 0..=50);
+    // Lines before the first pause belong to the new JVM too.
+    let early = "[190.0s][safepoint] Safepoint \"X\", Reaching safepoint: 1 ns, Total: 2 ns\n\
+                 [195.0s][gc] GC(4) Concurrent Mark Cycle 5.0ms\n";
+    let second = early.to_string() + &pauses(200.0, 290.0, 5..=14);
+    let log = parse_texts(&[("a", &first), ("b", &second)]);
+    assert_eq!(log.runs, 2);
+    assert_eq!(ids(&log)[50..53], [(1, 50), (2, 4), (2, 5)]);
+    close(log.wall_s.unwrap(), 99.99 + 100.0);
+    assert_eq!(log.warnings.len(), 1);
+    // The same ids in the middle of a file are left to uptime.
+    assert_eq!(parse((first + &second).as_bytes()).unwrap().runs, 1);
 }
 
 #[test]
@@ -170,7 +250,8 @@ fn missing_rotated_file_is_reported() {
     assert_eq!(gap.runs, 1);
     assert_eq!(
         gap.warnings,
-        ["GC ids jump from 1 to 4 at the start of gc.log. A file may be missing."]
+        ["GC ids jump from 1 to 4 at the start of gc.log. \
+          A file is missing or from another JVM, so run time may be overstated."]
     );
     let whole = parse_texts(&[
         ("gc.log.0", &first),
@@ -451,6 +532,22 @@ fn startup_and_exit_lines_bound_a_wall_time_run() {
 }
 
 #[test]
+fn startup_line_before_the_banner_starts_a_run() {
+    // The first JVM never collected. JDK 25 logs `CardTable` first.
+    let run = |hour: &str, exit: &str| {
+        format!(
+            "[2023-12-06T{hour}:00:00.000+0000][info][gc,init] CardTable entry size: 512\n\
+             [2023-12-06T{hour}:00:00.000+0000][info][gc] Using G1\n\
+             [2023-12-06T{hour}:00:00.000+0000][info][gc,init] Version: 25.0.1+8 (release)\n\
+             [2023-12-06T{exit}:00.000+0000][info][gc,exit] Heap\n"
+        )
+    };
+    let log = log(&(run("07", "07:05") + &run("09", "09:01") + &run("11", "11:01")));
+    assert_eq!(log.runs, 3);
+    close(log.wall_s.unwrap(), 420.0);
+}
+
+#[test]
 fn untagged_banner_needs_an_untagged_gc_line() {
     let tagged = |time: &str, id: u64| format!("[{time}][info][gc] GC({id}) {YOUNG}\n");
     let first = format!("[0.005s][info][gc] Using G1\n{}", tagged("10.005s", 0));
@@ -516,4 +613,73 @@ fn jdk8_without_timestamps_is_named() {
             "{text}"
         );
     }
+}
+
+// Hostile input
+
+#[test]
+fn very_long_lines_take_linear_time() {
+    let pause = format!("[1.0s][gc] GC(0) {YOUNG}\n");
+    for (unit, end) in [
+        ("[", "\n"),
+        ("[a]", "\n"),
+        ("[a", "\n"),
+        ("[gc]GC(", "\n"),
+        ("x", "\n"),
+    ] {
+        // Around the limit for one line, and far above it.
+        for size in [60_000, 2_000_000] {
+            let line = unit.repeat(size / unit.len()) + &" ".repeat(size / 100) + end;
+            let text = line.repeat(if size > 1_000_000 { 1 } else { 20 }) + &pause;
+            let start = std::time::Instant::now();
+            let log = log(&text);
+            // It takes milliseconds; reparsing from every bracket took minutes.
+            assert!(start.elapsed().as_secs() < 20, "{unit} {size}");
+            assert_eq!(log.events.len(), 1, "{unit} {size}");
+            assert_eq!(log.unrecognized, 0, "{unit} {size}");
+        }
+    }
+}
+
+#[test]
+fn many_restarts_at_one_time_take_linear_time() {
+    let pair = wall_lines(&[
+        ("07:00:00", &format!("GC(5) {YOUNG}")),
+        ("07:00:00", &format!("GC(0) {YOUNG}")),
+    ]);
+    let start = std::time::Instant::now();
+    let log = log(&pair.repeat(100_000));
+    assert!(start.elapsed().as_secs() < 20);
+    assert_eq!((log.runs, log.events.len()), (100_001, 200_000));
+}
+
+#[test]
+fn very_long_line_with_a_gc_record_is_counted() {
+    let before = format!("[0.005s][gc] Using G1\n[1.0s][gc] GC(0) {YOUNG}\n");
+    let record = format!("[2.0s][gc] GC(1) {YOUNG}");
+    let filler = "x".repeat(2_000_000);
+    for line in [
+        format!("{record}{filler}"),
+        format!("{filler}{record}"),
+        // Cut at a duration: `1.0ms` must not be read out of a longer text.
+        format!("[2.0s][gc] GC(1) {}{YOUNG}", " ".repeat(2_000_000)),
+    ] {
+        // Also as the last line, without a line end.
+        for (after, events) in [
+            (format!("\n[3.0s][gc] GC(2) {YOUNG}\n"), 2),
+            (String::new(), 1),
+        ] {
+            let log = log(&format!("{before}{line}{after}"));
+            assert_eq!((log.events.len(), log.unrecognized), (events, 1));
+        }
+    }
+}
+
+#[test]
+fn very_long_lines_do_not_stop_files_from_being_ordered() {
+    let filler = "[".repeat(2_000_000) + "\n";
+    let old = filler.clone() + &uptime_lines(&[(1.0, 0)]) + &filler;
+    let new = filler.clone() + &uptime_lines(&[(2.0, 1)]) + &filler;
+    let log = parse_texts(&[("gc.log", &new), ("gc.log.0", &old)]);
+    assert_eq!(ids(&log), [(1, 0), (1, 1)]);
 }

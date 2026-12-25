@@ -4,7 +4,7 @@ use std::io::{self, BufRead};
 use std::path::PathBuf;
 
 use crate::collector::{self, CollectorParser};
-use crate::input;
+use crate::input::{self, RawLine};
 use crate::line::{Line, parse_decimal, parse_line, records, strip_escapes};
 use crate::model::{Collector, Error, Log, Safepoint};
 use crate::runs::{FinishedRun, Run};
@@ -22,7 +22,7 @@ pub fn parse<R: BufRead>(mut r: R) -> Result<Log, Error> {
 pub fn parse_files(paths: &[PathBuf]) -> Result<Log, Error> {
     let mut reader = Reader::new();
     for file in input::prepare(paths, &mut reader.log.warnings) {
-        reader.file_start = Some(file.name.clone());
+        reader.run.start_file(file.name.clone());
         input::open(&file.path)
             .map_err(Error::Io)
             .and_then(|mut r| reader.read(&mut *r, &file.name))
@@ -50,10 +50,10 @@ struct Reader {
     held: Vec<(u32, String)>,
     run: Run,
     finished: Vec<FinishedRun>,
+    /// How many events were there at the last line that surely belonged to the current run.
+    settled_events: usize,
     /// An untagged `Using G1` that waits for the next GC line to show whose it is.
     held_banner: Option<String>,
-    /// The name of the current file until its first new GC id.
-    file_start: Option<String>,
     saw_text: bool,
 }
 
@@ -78,35 +78,39 @@ impl Reader {
             held: Vec::new(),
             run: Run::new(true),
             finished: Vec::new(),
+            settled_events: 0,
             held_banner: None,
-            file_start: None,
             saw_text: false,
         }
     }
 
     /// Reads one file; `name` is what warnings call it.
     fn read(&mut self, r: &mut dyn BufRead, name: &str) -> Result<(), Error> {
-        let mut buffer = Vec::new();
+        let mut line = RawLine::default();
         let mut is_first = true;
         loop {
-            let result = r.read_until(b'\n', &mut buffer);
-            let is_cut = match result {
-                Ok(0) => return Ok(()),
-                Ok(_) => false,
+            let is_cut = match line.read(r) {
+                Ok(false) => return Ok(()),
+                Ok(true) => false,
                 // Only a decoder reports this, for compressed data that stops too early.
                 Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => {
-                    if is_first && buffer.is_empty() {
+                    if is_first && line.bytes.is_empty() {
                         return Err(Error::Io(e));
                     }
                     true
                 }
                 Err(e) => return Err(Error::Io(e)),
             };
-            let bytes = if is_first {
-                input::text_start(&buffer)?
-            } else {
-                &buffer
-            };
+            let mut bytes = line.bytes.as_slice();
+            if is_first {
+                bytes = input::text_start(bytes)?;
+            }
+            if line.is_too_long {
+                // Its start alone could give a wrong number.
+                self.saw_text = true;
+                self.log.unrecognized += u64::from(line.has_gc_record);
+                bytes = &[];
+            }
             let text = String::from_utf8_lossy(bytes);
             for (record, l) in records(&strip_escapes(&text)) {
                 self.line(record, &l)?;
@@ -118,7 +122,6 @@ impl Reader {
                 return Ok(());
             }
             is_first = false;
-            buffer.clear();
         }
     }
 
@@ -222,45 +225,37 @@ impl Reader {
     fn track_run(&mut self, l: &Line) {
         if self.run.uptime_went_back(l) {
             self.next_run(true);
-        } else if l.has_tag("init") && self.run.newest_id.is_some() {
+        } else if self.run.starts_up_again(l) {
             self.next_run(false);
         } else if self.run.ids_went_back(l) {
             self.run.extend(l);
-            self.restart_at_silence();
+            self.restart_before_this_line();
         }
-        if let Some(id) = l.gc_id {
-            self.check_file_gap(id);
-            self.run.newest_id = self.run.newest_id.max(Some(id));
+        if let Some(gap) = l.gc_id.and_then(|id| self.run.note_id(id)) {
+            self.log.warnings.push(format!(
+                "GC ids jump from {} to {} at the start of {}. A file is missing or from another \
+                 JVM, so run time may be overstated.",
+                gap.from, gap.to, gap.file
+            ));
         }
         self.run.extend(l);
-    }
-
-    /// Starts a new run where the log was last silent for long, and moves the events since.
-    fn restart_at_silence(&mut self) {
-        let ended = self.log.runs;
-        let start = self.run.split_at_silence();
-        self.next_run(true);
-        let Some(start) = start else { return };
-        self.run.start_wall_at(start);
-        let events = self.log.events.iter_mut().rev();
-        for event in events.take_while(|e| e.run == ended && e.time >= Some(start)) {
-            event.run = self.log.runs;
+        if !self.run.is_in_doubt() {
+            self.settled_events = self.log.events.len();
         }
     }
 
-    /// GC ids rise by one, so a jump between two files means that one is missing.
-    fn check_file_gap(&mut self, id: u64) {
-        let Some(newest) = self.run.newest_id else {
-            self.file_start = None;
+    /// Starts a new run that began some lines ago, and moves the events since then to it.
+    fn restart_before_this_line(&mut self) {
+        let ended = self.log.runs;
+        let next = self.run.split();
+        self.next_run(true);
+        self.run = next;
+        let Some(start) = self.run.start() else {
             return;
         };
-        if id > newest
-            && let Some(name) = self.file_start.take()
-            && id > newest + 1
-        {
-            self.log.warnings.push(format!(
-                "GC ids jump from {newest} to {id} at the start of {name}. A file may be missing."
-            ));
+        let doubtful = self.log.events[self.settled_events..].iter_mut();
+        for event in doubtful.filter(|e| e.run == ended && e.time >= Some(start)) {
+            event.run = self.log.runs;
         }
     }
 
