@@ -1,0 +1,460 @@
+//! Numbers computed from a parsed log.
+
+use std::collections::HashMap;
+
+use crate::model::{Collector, Event, Kind, Log};
+
+const LONGEST: usize = 5;
+
+/// What `by_cause` calls pauses that log no cause, such as Remark and Cleanup.
+const NO_CAUSE: &str = "(no cause)";
+
+/// Durations of a set of pauses, in milliseconds. Percentiles use nearest rank.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PauseStats {
+    pub count: usize,
+    pub total_ms: f64,
+    pub min_ms: f64,
+    pub max_ms: f64,
+    pub avg_ms: f64,
+    pub p50_ms: f64,
+    pub p95_ms: f64,
+    pub p99_ms: f64,
+    pub p999_ms: f64,
+}
+
+/// What a report says about a log. `None` means the log does not give the value.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Summary {
+    pub collector: Collector,
+    pub jdk: Option<String>,
+    pub runs: u32,
+    pub wall_s: Option<f64>,
+    /// Share of the run time not spent in GC pauses. Safepoints are not counted.
+    pub throughput_pct: Option<f64>,
+    pub pauses: Option<PauseStats>,
+    pub full_gcs: usize,
+    /// Pauses by cause, by total time, largest first.
+    pub by_cause: Vec<(String, PauseStats)>,
+    /// The longest pauses, at most 5, longest first.
+    pub longest: Vec<Event>,
+    /// Allocation rate in MiB per second.
+    pub alloc_mb_per_s: Option<f64>,
+    pub safepoint_total_ms: Option<f64>,
+    pub max_time_to_safepoint_ms: Option<f64>,
+    pub stalls: u64,
+    pub unrecognized: u64,
+    pub warnings: Vec<String>,
+    pub max_heap_kb: Option<u64>,
+}
+
+/// The nearest-rank percentile of values in ascending order. `None` if there are none.
+pub fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
+    let last = sorted.len().checked_sub(1)?;
+    let rank = p * sorted.len() as f64 / 100.0;
+    // Without the allowance, 99.9 of 1000 values would round up to the 1000th.
+    let index = (rank - rank * 1e-12).ceil() as usize;
+    Some(sorted[index.saturating_sub(1).min(last)])
+}
+
+pub fn summarize(log: &Log) -> Summary {
+    let mut durations = Vec::new();
+    let mut causes: HashMap<&str, Vec<f64>> = HashMap::new();
+    let mut longest: Vec<&Event> = Vec::with_capacity(LONGEST + 1);
+    let mut full_gcs = 0;
+    for event in log.events.iter().filter(|e| e.is_pause()) {
+        let cause = event.cause.as_deref().unwrap_or(NO_CAUSE);
+        durations.push(event.duration_ms);
+        causes.entry(cause).or_default().push(event.duration_ms);
+        full_gcs += usize::from(event.kind == Kind::Full);
+        // After any of the same length, so that ties stay in log order.
+        let at = longest.partition_point(|e| e.duration_ms >= event.duration_ms);
+        if at < LONGEST {
+            longest.insert(at, event);
+            longest.truncate(LONGEST);
+        }
+    }
+    let pauses = pause_stats(durations);
+    let mut by_cause: Vec<(String, PauseStats)> = causes
+        .into_iter()
+        .filter_map(|(cause, durations)| Some((cause.to_string(), pause_stats(durations)?)))
+        .collect();
+    by_cause.sort_by(|(a, x), (b, y)| y.total_ms.total_cmp(&x.total_ms).then_with(|| a.cmp(b)));
+
+    let wall_s = log.wall_s.filter(|&s| s > 0.0);
+    let throughput_pct = wall_s.zip(pauses.as_ref()).map(|(wall_s, pauses)| {
+        (100.0 * (1.0 - pauses.total_ms / 1000.0 / wall_s)).clamp(0.0, 100.0)
+    });
+    let alloc_mb_per_s = wall_s
+        .zip(allocated_kb(&log.events))
+        .map(|(wall_s, kb)| kb as f64 / 1024.0 / wall_s);
+    let safepoints = (!log.safepoints.is_empty()).then_some(&log.safepoints);
+
+    Summary {
+        collector: log.collector,
+        jdk: log.jdk.clone(),
+        runs: log.runs,
+        wall_s: log.wall_s,
+        throughput_pct,
+        pauses,
+        full_gcs,
+        by_cause,
+        longest: longest.into_iter().cloned().collect(),
+        alloc_mb_per_s,
+        safepoint_total_ms: safepoints.map(|all| all.iter().map(|s| s.total_ms).sum()),
+        max_time_to_safepoint_ms: safepoints
+            .map(|all| all.iter().map(|s| s.reaching_ms).fold(0.0, f64::max)),
+        stalls: log.stalls,
+        unrecognized: log.unrecognized,
+        warnings: log.warnings.clone(),
+        max_heap_kb: log.max_heap_kb,
+    }
+}
+
+fn pause_stats(mut durations: Vec<f64>) -> Option<PauseStats> {
+    durations.sort_unstable_by(f64::total_cmp);
+    let total_ms: f64 = durations.iter().sum();
+    Some(PauseStats {
+        count: durations.len(),
+        total_ms,
+        min_ms: *durations.first()?,
+        max_ms: *durations.last()?,
+        avg_ms: total_ms / durations.len() as f64,
+        p50_ms: percentile(&durations, 50.0)?,
+        p95_ms: percentile(&durations, 95.0)?,
+        p99_ms: percentile(&durations, 99.0)?,
+        p999_ms: percentile(&durations, 99.9)?,
+    })
+}
+
+/// How much the heap grew from the end of one event to the start of the next, within each run.
+/// Shrinking counts as nothing. `None` if no run has two events with a heap.
+fn allocated_kb(events: &[Event]) -> Option<u64> {
+    let mut previous: Option<(u32, u64)> = None;
+    let mut allocated = None;
+    for (run, heap) in events.iter().filter_map(|e| Some((e.run, e.heap?))) {
+        if let Some((previous_run, after_kb)) = previous
+            && previous_run == run
+        {
+            *allocated.get_or_insert(0) += heap.before_kb.saturating_sub(after_kb);
+        }
+        previous = Some((run, heap.after_kb));
+    }
+    allocated
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::{Heap, Safepoint};
+
+    fn pause(duration_ms: f64) -> Event {
+        Event {
+            run: 1,
+            gc_id: None,
+            time: None,
+            kind: Kind::Young,
+            name: "Pause Young (Normal)".to_string(),
+            cause: None,
+            duration_ms,
+            heap: None,
+            evacuation_failure: false,
+        }
+    }
+
+    fn concurrent(duration_ms: f64) -> Event {
+        Event {
+            kind: Kind::Concurrent,
+            ..pause(duration_ms)
+        }
+    }
+
+    fn caused(cause: &str, duration_ms: f64) -> Event {
+        Event {
+            cause: Some(cause.to_string()),
+            ..pause(duration_ms)
+        }
+    }
+
+    fn heap(run: u32, before_kb: u64, after_kb: u64) -> Event {
+        Event {
+            run,
+            heap: Some(Heap {
+                before_kb,
+                after_kb,
+                total_kb: None,
+            }),
+            ..pause(1.0)
+        }
+    }
+
+    fn log(wall_s: Option<f64>, events: Vec<Event>) -> Log {
+        Log {
+            collector: Collector::G1,
+            jdk: None,
+            runs: 1,
+            wall_s,
+            events,
+            stalls: 0,
+            safepoints: Vec::new(),
+            unrecognized: 0,
+            warnings: Vec::new(),
+            max_heap_kb: None,
+        }
+    }
+
+    fn up_to(n: u32) -> Vec<f64> {
+        (1..=n).map(f64::from).collect()
+    }
+
+    #[test]
+    fn percentile_takes_the_nearest_rank() {
+        let values = up_to(100);
+        assert_eq!(percentile(&values, 50.0), Some(50.0));
+        assert_eq!(percentile(&values, 95.0), Some(95.0));
+        assert_eq!(percentile(&values, 99.0), Some(99.0));
+        assert_eq!(percentile(&values, 99.9), Some(100.0));
+        assert_eq!(percentile(&values, 0.0), Some(1.0));
+        assert_eq!(percentile(&values, 100.0), Some(100.0));
+    }
+
+    #[test]
+    fn percentile_is_not_pushed_up_by_rounding_error() {
+        // 99.9 / 100 * 1000 is just above 999 in binary floating point.
+        assert_eq!(percentile(&up_to(1000), 99.9), Some(999.0));
+        assert_eq!(percentile(&up_to(3_000_000), 99.9), Some(2_997_000.0));
+    }
+
+    #[test]
+    fn percentile_of_one_value_and_of_none() {
+        assert_eq!(percentile(&[7.0], 50.0), Some(7.0));
+        assert_eq!(percentile(&[7.0], 99.9), Some(7.0));
+        assert_eq!(percentile(&[], 50.0), None);
+    }
+
+    #[test]
+    fn pause_statistics_cover_unsorted_pauses() {
+        let events = [30.0, 10.0, 20.0, 40.0].map(pause).to_vec();
+        let stats = summarize(&log(None, events)).pauses.unwrap();
+        assert_eq!(
+            stats,
+            PauseStats {
+                count: 4,
+                total_ms: 100.0,
+                min_ms: 10.0,
+                max_ms: 40.0,
+                avg_ms: 25.0,
+                p50_ms: 20.0,
+                p95_ms: 40.0,
+                p99_ms: 40.0,
+                p999_ms: 40.0,
+            }
+        );
+    }
+
+    #[test]
+    fn throughput_is_the_time_outside_pauses() {
+        let s = summarize(&log(Some(10.0), vec![pause(100.0), pause(300.0)]));
+        assert_eq!(s.throughput_pct, Some(96.0));
+    }
+
+    #[test]
+    fn throughput_never_goes_below_zero() {
+        let s = summarize(&log(Some(1.0), vec![pause(5010.0)]));
+        assert_eq!(s.throughput_pct, Some(0.0));
+    }
+
+    #[test]
+    fn a_first_pause_longer_than_the_logged_time_counts_from_its_start() {
+        let text = "\
+[100.000s][info][gc] Using G1
+[100.000s][info][gc] GC(9) Pause Full (G1 Compaction Pause) 61M->6M(64M) 5000.000ms
+[101.000s][info][gc] GC(10) Pause Young (Normal) (G1 Evacuation Pause) 61M->6M(64M) 10.000ms
+";
+        let s = summarize(&crate::parse::parse(text.as_bytes()).unwrap());
+        assert_eq!(s.wall_s, Some(6.0));
+        let throughput = s.throughput_pct.unwrap();
+        assert!((throughput - 16.5).abs() < 1e-9, "{throughput}");
+    }
+
+    #[test]
+    fn without_a_clock_or_with_one_timestamp_there_are_no_rates() {
+        for wall_s in [None, Some(0.0)] {
+            let s = summarize(&log(wall_s, vec![heap(1, 100, 50), heap(1, 200, 60)]));
+            assert_eq!(s.wall_s, wall_s);
+            assert_eq!(s.throughput_pct, None);
+            assert_eq!(s.alloc_mb_per_s, None);
+        }
+    }
+
+    #[test]
+    fn allocation_is_growth_between_events_of_one_run() {
+        let events = vec![
+            // 3072 KiB after the previous event.
+            heap(1, 9000, 1024),
+            heap(1, 4096, 2048),
+            // The heap shrank: rounding, or a pause that grew it.
+            heap(1, 1024, 1024),
+            // Events without a heap do not break the chain.
+            pause(1.0),
+            // 5120 KiB.
+            heap(1, 6144, 1024),
+            // A new run: nothing to subtract from.
+            heap(2, 50_000, 1024),
+            // 2048 KiB.
+            heap(2, 3072, 1024),
+        ];
+        let s = summarize(&log(Some(2.0), events));
+        assert_eq!(s.alloc_mb_per_s, Some(5.0));
+    }
+
+    #[test]
+    fn concurrent_events_with_a_heap_count_towards_allocation() {
+        let middle = Event {
+            kind: Kind::Concurrent,
+            ..heap(1, 3072, 0)
+        };
+        let events = vec![heap(1, 0, 1024), middle, heap(1, 1024, 0)];
+        let s = summarize(&log(Some(1.0), events));
+        assert_eq!(s.alloc_mb_per_s, Some(3.0));
+    }
+
+    #[test]
+    fn a_single_heap_value_per_run_gives_no_allocation_rate() {
+        let events = vec![heap(1, 4096, 1024), heap(2, 4096, 1024), pause(1.0)];
+        let s = summarize(&log(Some(1.0), events));
+        assert_eq!(s.alloc_mb_per_s, None);
+    }
+
+    #[test]
+    fn an_unchanged_heap_is_an_allocation_rate_of_zero() {
+        let events = vec![heap(1, 4096, 1024), heap(1, 1024, 1024)];
+        let s = summarize(&log(Some(1.0), events));
+        assert_eq!(s.alloc_mb_per_s, Some(0.0));
+    }
+
+    #[test]
+    fn concurrent_work_is_not_a_pause() {
+        let events = vec![
+            pause(10.0),
+            Event {
+                cause: Some("G1 Humongous Allocation".to_string()),
+                ..concurrent(9000.0)
+            },
+        ];
+        let s = summarize(&log(Some(1.0), events));
+        assert_eq!(s.pauses.unwrap().count, 1);
+        assert_eq!(s.throughput_pct, Some(99.0));
+        assert_eq!(s.by_cause.len(), 1);
+        assert_eq!(s.longest, vec![pause(10.0)]);
+    }
+
+    #[test]
+    fn a_log_without_pauses_has_no_pause_figures() {
+        for events in [Vec::new(), vec![concurrent(5.0)]] {
+            let s = summarize(&log(Some(10.0), events));
+            assert_eq!(s.pauses, None);
+            assert_eq!(s.throughput_pct, None);
+            assert_eq!(s.by_cause, Vec::new());
+            assert_eq!(s.longest, Vec::new());
+            assert_eq!(s.full_gcs, 0);
+        }
+    }
+
+    #[test]
+    fn only_full_pauses_are_full_gcs() {
+        let full = Event {
+            kind: Kind::Full,
+            ..caused("System.gc()", 1.0)
+        };
+        let events = vec![full.clone(), caused("System.gc()", 1.0), full];
+        assert_eq!(summarize(&log(None, events)).full_gcs, 2);
+    }
+
+    #[test]
+    fn causes_are_ordered_by_total_time_then_by_name() {
+        let events = vec![
+            caused("B", 5.0),
+            pause(1.0),
+            caused("C", 4.0),
+            caused("A", 2.0),
+            caused("C", 4.0),
+            caused("A", 3.0),
+        ];
+        let s = summarize(&log(None, events));
+        let got: Vec<_> = s
+            .by_cause
+            .iter()
+            .map(|(cause, stats)| (cause.as_str(), stats.count, stats.total_ms))
+            .collect();
+        assert_eq!(
+            got,
+            [
+                ("C", 2, 8.0),
+                ("A", 2, 5.0),
+                ("B", 1, 5.0),
+                ("(no cause)", 1, 1.0)
+            ]
+        );
+    }
+
+    #[test]
+    fn the_five_longest_pauses_come_longest_first_with_ties_in_log_order() {
+        let events: Vec<Event> = [1.0, 9.0, 3.0, 9.0, 2.0, 3.0, 3.0]
+            .into_iter()
+            .enumerate()
+            .map(|(id, ms)| Event {
+                gc_id: Some(id as u64),
+                ..pause(ms)
+            })
+            .collect();
+        let s = summarize(&log(None, events));
+        let ids: Vec<_> = s.longest.iter().filter_map(|e| e.gc_id).collect();
+        assert_eq!(ids, [1, 3, 2, 5, 6]);
+    }
+
+    #[test]
+    fn safepoints_are_reported_apart_from_throughput() {
+        let mut input = log(Some(10.0), vec![pause(100.0)]);
+        input.safepoints = vec![
+            Safepoint {
+                time: None,
+                reaching_ms: 0.5,
+                total_ms: 2000.0,
+            },
+            Safepoint {
+                time: None,
+                reaching_ms: 0.25,
+                total_ms: 1000.0,
+            },
+        ];
+        let s = summarize(&input);
+        assert_eq!(s.safepoint_total_ms, Some(3000.0));
+        assert_eq!(s.max_time_to_safepoint_ms, Some(0.5));
+        assert_eq!(s.throughput_pct, Some(99.0));
+    }
+
+    #[test]
+    fn a_log_without_safepoint_lines_has_no_safepoint_figures() {
+        let s = summarize(&log(Some(10.0), vec![pause(100.0)]));
+        assert_eq!(s.safepoint_total_ms, None);
+        assert_eq!(s.max_time_to_safepoint_ms, None);
+    }
+
+    #[test]
+    fn what_the_parser_found_is_passed_on() {
+        let mut input = log(Some(1.0), Vec::new());
+        input.jdk = Some("17.0.7".to_string());
+        input.runs = 3;
+        input.stalls = 4;
+        input.unrecognized = 5;
+        input.warnings = vec!["cut off".to_string()];
+        input.max_heap_kb = Some(1024);
+        let s = summarize(&input);
+        assert_eq!(s.collector, Collector::G1);
+        assert_eq!(s.jdk.as_deref(), Some("17.0.7"));
+        assert_eq!((s.runs, s.stalls, s.unrecognized), (3, 4, 5));
+        assert_eq!(s.warnings, ["cut off"]);
+        assert_eq!(s.max_heap_kb, Some(1024));
+    }
+}
