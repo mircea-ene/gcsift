@@ -185,7 +185,8 @@ fn decorators(raw: &str) -> (Line<'_>, usize, usize) {
 }
 
 fn is_decorator_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b',' | b':' | b'+' | b'-' | b' ')
+    // As one pattern. With `is_ascii_alphanumeric`, a whole report took 10% longer.
+    matches!(b, b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'.' | b'_' | b',' | b':' | b'+' | b'-' | b' ')
 }
 
 /// Whether the text stops inside its decorators, as `[9.000s][info][gc` does.
