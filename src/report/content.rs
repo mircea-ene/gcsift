@@ -59,6 +59,8 @@ pub(super) fn verdict(s: &Summary, f: &[Finding]) -> String {
     }
     let judgement = if critical > 0 || warnings > 0 {
         "GC needs attention: "
+    } else if s.incomplete.is_some() {
+        ""
     } else if s.pauses.is_none() && !s.cycles.is_empty() {
         "gcsift cannot tell whether GC is a problem. "
     } else if s.pauses.is_none() {
@@ -68,7 +70,12 @@ pub(super) fn verdict(s: &Summary, f: &[Finding]) -> String {
     } else {
         "No GC problems found. "
     };
-    let mut verdict = format!("{judgement}{}", counts.join(", "));
+    let mut verdict = match &s.incomplete {
+        Some(why) => format!("The numbers may be incomplete: {why}. "),
+        None => String::new(),
+    };
+    verdict.push_str(judgement);
+    verdict.push_str(&counts.join(", "));
     if !counts.is_empty() {
         verdict.push_str(". ");
     }

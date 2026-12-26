@@ -328,7 +328,7 @@ fn a_file_that_is_surely_missing_fails_the_check() {
         assert!(!got.mixed);
         let has_warning = got.warnings.iter().any(|w| w.contains("GC ids jump"));
         assert!(has_warning, "{:?}", got.warnings);
-        summarize(&got).missing_pauses()
+        summarize(&got).incomplete
     };
     let why = Some("a file of the log is missing".to_string());
     // Both clocks show that the JVM is the same.

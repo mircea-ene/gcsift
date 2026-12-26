@@ -193,7 +193,9 @@ fn a_stall_that_cannot_be_read_fails_limits() {
         "[1.1s][info][gc] Allocation Stall (main) many ms\n",
     ] {
         let s = summary(&format!("{start}{stall}"));
-        assert_eq!((s.unread_stalls, s.unrecognized), (1, 1), "{stall}");
+        let why = "the log has a stall that could not be read";
+        assert_eq!(s.incomplete.as_deref(), Some(why), "{stall}");
+        assert_eq!(s.unrecognized, 1, "{stall}");
         let verdicts = check(&s, &limits);
         assert!(verdicts.iter().any(|v| !v.pass), "{stall}");
         assert!(lines(&verdicts).contains("a stall that could not be read"));

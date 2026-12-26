@@ -50,13 +50,13 @@ pub struct Verdict {
 pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     // Nothing to judge is only good news if there is no sign of GC.
     let no_gc = !s.may_have_gc && s.unrecognized == 0;
-    let missing = s.missing_pauses();
-    let why_no_value = missing
+    let why_no_value = s
+        .incomplete
         .clone()
         .map_or_else(|| Cow::from(why_unavailable(s)), Cow::from);
     let verdict = |name, limit, actual: Option<f64>, is_kept: fn(f64, f64) -> bool| {
         let is_kept = no_gc || actual.is_some_and(|actual| is_kept(actual, limit));
-        let reason = match &missing {
+        let reason = match &s.incomplete {
             // A limit that fails anyway has said enough.
             Some(missing) if is_kept => Some(Cow::from(missing.clone())),
             _ if no_gc => Some(Cow::from(NO_GC)),
@@ -66,7 +66,7 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
             name,
             limit: Some(limit),
             actual: actual.filter(|_| !no_gc),
-            pass: is_kept && missing.is_none(),
+            pass: is_kept && s.incomplete.is_none(),
             reason,
         }
     };
@@ -79,7 +79,7 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     };
     let stall = |limit| {
         let mut verdict = verdict(LONGEST_STALL, limit, longest_stall_ms, at_most);
-        if longest_stall_ms.is_none() && missing.is_none() && !no_gc {
+        if longest_stall_ms.is_none() && s.incomplete.is_none() && !no_gc {
             verdict.reason = Some(Cow::from(if hides_stalls(s.collector) {
                 HIDDEN_STALLS
             } else {

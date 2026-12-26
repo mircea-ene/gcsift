@@ -274,6 +274,53 @@ fn the_verdict_follows_the_worst_finding() {
 }
 
 #[test]
+fn a_report_without_all_pauses_says_so() {
+    let full = "[8.0s][gc] GC(0) Pause Full (System.gc()) 60M->6M(64M) 1.0ms\n";
+    let failed = "[8.0s][gc] GC(0) Pause Young (Normal) (Evacuation Failure: Allocation) \
+                  60M->6M(64M) 1.0ms\n";
+    let start = "[9.0s][gc,start] GC(1) Pause Full (G1 Compaction Pause)\n";
+    let unread = "[9.0s][gc] GC(1) Pause Mystery 9000.000ms\n";
+    let ends = "the log ends inside Pause Full";
+    for (pause, end, why, headline) in [
+        (full, start, ends, " 1 note. Longest pause 1.000 ms"),
+        (
+            failed,
+            start,
+            ends,
+            " GC needs attention: 1 warning. Longest",
+        ),
+        ("", start, ends, ""),
+        (
+            full,
+            unread,
+            "the log has a pause that could not be read",
+            " 2 notes. Longest",
+        ),
+    ] {
+        let log = format!("[0.0s][gc] Using G1\n{pause}{end}");
+        let text = text_of(&log).replace('\n', " ");
+        let start = format!("The numbers may be incomplete: {why}.{headline}");
+        assert!(text.starts_with(&start), "{text}");
+        assert_eq!(json_of(&log)["summary"]["incomplete"], why);
+    }
+    assert_eq!(json_of(FULL)["summary"]["incomplete"], Value::Null);
+}
+
+#[test]
+fn json_tells_a_mixed_log() {
+    assert_eq!(json_of(FULL)["summary"]["mixed"], false);
+    let jvm = |at: f64, id: u32| {
+        format!("[{at:.3}s][gc] GC({id}) Pause Full (System.gc()) 60M->6M(64M) 1.0ms\n")
+    };
+    let mixed: String = (0..20)
+        .map(|i| jvm(1.0 + f64::from(i), i) + &jvm(100.0 + f64::from(i), 50 + i))
+        .collect();
+    let json = json_of(&format!("[0.0s][gc] Using G1\n{mixed}"));
+    assert_eq!(json["summary"]["mixed"], true);
+    assert_eq!(json["summary"]["runs"], Value::Null);
+}
+
+#[test]
 fn control_characters_from_the_input_do_not_reach_the_terminal() {
     let log = "\
 [0.0s][gc] Using G1

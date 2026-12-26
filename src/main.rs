@@ -273,7 +273,7 @@ fn run_compare(args: &CompareArgs) -> Result<ExitCode, String> {
     if let Some(max_pct) = args.fail_above {
         let mut failures = failures(&deltas, max_pct);
         for (side, s) in [("before", &before), ("after", &after)] {
-            if let Some(why) = s.missing_pauses() {
+            if let Some(why) = &s.incomplete {
                 failures.push(format!("{side} the change, {why}"));
             }
         }

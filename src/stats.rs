@@ -6,7 +6,7 @@ use std::collections::HashMap;
 use serde::{Serialize, Serializer};
 
 use crate::collector;
-use crate::model::{Clock, Collector, Event, Kind, Log, Stalls, Unfinished, WorstPacing};
+use crate::model::{Clock, Collector, Event, Kind, Log, Stalls, WorstPacing};
 
 const LONGEST: usize = 5;
 
@@ -47,15 +47,12 @@ pub struct Summary {
     /// Whether there may have been GC, though `pauses` may have nothing of it.
     #[serde(skip)]
     pub may_have_gc: bool,
+    /// Why pauses or stalls are missing from the numbers, if some are known to be.
+    pub incomplete: Option<String>,
     /// Lines of several JVMs are mixed, so there is no run time, throughput or allocation rate.
-    #[serde(skip)]
     pub mixed: bool,
     #[serde(skip)]
     pub times_unclear: bool,
-    #[serde(skip)]
-    pub cut_off: bool,
-    #[serde(skip)]
-    pub missing_file: bool,
     pub full_gcs: usize,
     /// Only for Shenandoah.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -105,16 +102,10 @@ pub struct Summary {
         serialize_with = "cycles_as_objects"
     )]
     pub cycles: Vec<(String, usize)>,
-    #[serde(skip)]
-    pub unread_stalls: u64,
     /// Allocations that failed with an `OutOfMemoryError`, as far as the log has them.
     #[serde(skip)]
     pub out_of_memory: u64,
     pub unrecognized: u64,
-    #[serde(skip)]
-    pub unread_pauses: u64,
-    #[serde(skip)]
-    pub unfinished: Vec<Unfinished>,
     pub warnings: Vec<String>,
     /// The maximum heap of each run, in order.
     pub max_heap_kb: Vec<Option<u64>>,
@@ -184,24 +175,23 @@ impl Summary {
         let share_pct = self.pacing_share_pct();
         is_enough(ms, share_pct).then_some(Pacing::AllThreads { ms, share_pct })
     }
+}
 
-    /// Why pauses or stalls are missing from the numbers, if some are known to be.
-    pub fn missing_pauses(&self) -> Option<String> {
-        if let Some(last) = self.unfinished.last() {
-            Some(if last.at_end {
-                format!("the log ends inside {}", last.name)
-            } else {
-                format!("the log has no end for {}", last.name)
-            })
-        } else if self.unread_pauses > 0 {
-            Some("the log has a pause that could not be read".into())
-        } else if self.unread_stalls > 0 {
-            Some("the log has a stall that could not be read".into())
-        } else if self.missing_file {
-            Some("a file of the log is missing".into())
+fn missing_pauses(log: &Log) -> Option<String> {
+    if let Some(last) = log.unfinished.last() {
+        Some(if last.at_end {
+            format!("the log ends inside {}", last.name)
         } else {
-            self.cut_off.then(|| "the log is cut off".into())
-        }
+            format!("the log has no end for {}", last.name)
+        })
+    } else if log.unread_pauses > 0 {
+        Some("the log has a pause that could not be read".into())
+    } else if log.stalls.unread > 0 {
+        Some("the log has a stall that could not be read".into())
+    } else if log.missing_file {
+        Some("a file of the log is missing".into())
+    } else {
+        log.cut_off.then(|| "the log is cut off".into())
     }
 }
 
@@ -289,10 +279,9 @@ pub fn summarize(log: &Log) -> Summary {
         throughput_pct,
         pauses,
         may_have_gc: log.may_have_gc,
+        incomplete: missing_pauses(log),
         mixed: log.mixed,
         times_unclear: log.times_unclear,
-        cut_off: log.cut_off,
-        missing_file: log.missing_file,
         full_gcs,
         degenerated_gcs: (log.collector == Collector::Shenandoah).then_some(degenerated_gcs),
         by_cause,
@@ -313,11 +302,8 @@ pub fn summarize(log: &Log) -> Summary {
         worst_pacing_pct: worst_pacing.and_then(WorstPacing::share_pct),
         worst_pacing_run: worst_pacing.filter(|_| log.runs > 1).map(|worst| worst.run),
         cycles,
-        unread_stalls: log.stalls.unread,
         out_of_memory: log.stalls.out_of_memory,
         unrecognized: log.unrecognized,
-        unread_pauses: log.unread_pauses,
-        unfinished: log.unfinished.clone(),
         warnings: log.warnings.clone(),
         max_heap_kb: log.max_heap_kb.clone(),
     }

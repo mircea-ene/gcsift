@@ -1435,7 +1435,7 @@ fn an_upgrade_ends_with_its_jvm() {
         let s = summary(&[upgraded, BANNER, start, next].concat());
         let counts = (s.runs, s.full_gcs, s.degenerated_gcs);
         assert_eq!(counts, (Some(2), 0, Some(1)));
-        assert_eq!(s.unfinished.len(), 1);
+        assert!(s.incomplete.is_some());
     }
 }
 
@@ -1453,7 +1453,7 @@ fn an_upgrade_belongs_to_the_pause_that_started_in_a_mixed_log() {
     .concat();
     let s = summary(&text);
     assert_eq!((s.full_gcs, s.degenerated_gcs), (1, Some(0)));
-    assert!(s.unfinished.is_empty());
+    assert_eq!(s.incomplete, None);
 }
 
 #[test]
@@ -1468,7 +1468,7 @@ fn a_trigger_of_another_jvm_is_not_taken_for_the_open_pause() {
 [5.009s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms
 ",
     );
-    assert_eq!((s.degenerated_gcs, s.unfinished), (Some(2), vec![]));
+    assert_eq!((s.degenerated_gcs, s.incomplete), (Some(2), None));
     // Two stops at once, and the first trigger belongs to the later start.
     let s = summary(
         "\
@@ -1480,7 +1480,7 @@ fn a_trigger_of_another_jvm_is_not_taken_for_the_open_pause() {
 [5.009s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 8.0ms
 ",
     );
-    assert_eq!((s.degenerated_gcs, s.unfinished), (Some(2), vec![]));
+    assert_eq!((s.degenerated_gcs, s.incomplete), (Some(2), None));
     let s = summary(
         "\
 [5.000s][info][gc] Trigger: Handle Allocation Failure
@@ -1491,7 +1491,7 @@ fn a_trigger_of_another_jvm_is_not_taken_for_the_open_pause() {
 [60.009s][info][gc] GC(20) Pause Degenerated GC (Mark) 250M->50M(256M) 8.0ms
 ",
     );
-    assert_eq!((s.degenerated_gcs, s.unfinished), (Some(2), vec![]));
+    assert_eq!((s.degenerated_gcs, s.incomplete), (Some(2), None));
 }
 
 #[test]
@@ -1652,8 +1652,8 @@ fn a_jvm_that_fails_again_does_not_hide_the_first_time() {
     for text in [[stop, early, &again].concat(), dated] {
         let s = summary(&text);
         assert_eq!(
-            (s.runs, s.unfinished.len(), s.full_gcs),
-            (Some(2), 1, 1),
+            (s.runs, s.incomplete.is_some(), s.full_gcs),
+            (Some(2), true, 1),
             "{text}"
         );
     }
@@ -1665,7 +1665,7 @@ fn a_jvm_that_fails_again_does_not_hide_the_first_time() {
         [stop, early, BANNER, stop, end].concat(),
     ] {
         let s = summary(&text);
-        assert_eq!((s.runs, s.unfinished.len()), (Some(2), 1), "{text}");
+        assert_eq!((s.runs, s.incomplete.is_some()), (Some(2), true), "{text}");
     }
 }
 
