@@ -2,6 +2,7 @@
 name = "gcsift"
 version = "0.1.0"
 edition = "2024"
+rust-version = "1.88"
 description = "Fast command-line JVM GC log analyzer: a modern replacement for GCViewer"
 license = "MIT"
 repository = "https://github.com/mircea-ene/gcsift"
