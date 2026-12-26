@@ -4,6 +4,10 @@
 
 gcsift reads the garbage collection log of a JVM and says whether GC caused a problem, which events did it, and what to try. It can also fail a build when a log breaks your limits, and compare two logs from before and after a change. It is for Java developers who have a log from JDK 9 or later and want an answer in the terminal. It runs on your machine, needs no JVM, and does not use the network.
 
+<img src="docs/report.png" width="720" alt="The HTML report of gcsift: findings with advice, sorted by severity, above a chart of all pauses over time">
+
+The same log in the terminal:
+
 ```console
 $ gcsift report before.log
 GC needs attention: 2 critical problems, 3 warnings, 1 note. Longest pause 5.498 ms, P99 0.408 ms,
