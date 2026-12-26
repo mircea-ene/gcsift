@@ -757,20 +757,23 @@ fn an_old_generation_that_cannot_grow_and_stays_full_is_reported() {
         (190 * MB, Some(Severity::Warning)),
         (191 * MB, Some(Severity::Critical)),
     ] {
-        // With the maximum, one full GC is enough. Without it, a second one shows that the old
-        // generation did not grow.
+        // With the maximum, one full GC is enough. Without it, a second one that found the same
+        // size makes it likely that the old generation cannot grow, but does not prove it.
         for (max, full_gcs) in [(Some("300M"), 1), (None, 2)] {
             let found = old_generation_findings(max, &vec![(left, capacity); full_gcs]);
             let f = full_old(&found);
+            let severity = match max {
+                Some(_) => severity,
+                None => severity.map(|_| Severity::Warning),
+            };
             assert_eq!(f.map(|f| f.severity), severity, "{left} {max:?}");
             if let Some(f) = f {
-                // Only the second case shows the limit.
                 let limit = if max.is_some() {
-                    "about"
+                    "of what it can have"
                 } else {
-                    "of its 200 MB"
+                    "of 200 MB, its largest size in this log"
                 };
-                has(&f.evidence, &[limit]);
+                has(&f.evidence, &["about", limit]);
                 has(&f.advice, &["-Xmx", "leak"]);
                 let texts = found.iter().map(|f| f.advice.as_str()).collect::<String>();
                 assert!(!texts.contains("Nothing to do"), "{texts}");
@@ -989,6 +992,27 @@ fn an_old_generation_that_nothing_asked_to_grow_is_not_full() {
 }
 
 #[test]
+fn an_equal_capacity_is_no_limit_while_the_heap_is_small() {
+    // JDK 17 with -Xmx800m: one with -XX:-UseAdaptiveSizePolicy, one with a low
+    // -XX:MinHeapFreeRatio. Neither grew between two full GCs, and both could.
+    for (cause, after, capacity) in [
+        ("Ergonomics", 190_891, 190_976),
+        (NO_ROOM, 206_287, 242_672),
+    ] {
+        let found = full_gcs_of_parallel(Some("800M"), &[(cause, after, capacity); 6]);
+        assert_eq!(full_old(&found), None);
+        assert!(found.iter().all(|f| f.severity != Severity::Critical));
+    }
+    // The border is the one below which a heap counts as small: here 150 MB of 200 MB.
+    for (capacity, severity) in [(119 << 10, Some(Severity::Critical)), (118 << 10, None)] {
+        let found = full_gcs_of_parallel(Some("200M"), &[(NO_ROOM, capacity - 100, capacity); 6]);
+        assert_eq!(full_old(&found).map(|f| f.severity), severity);
+        let is_small = found.iter().any(|f| f.title.contains("could still grow"));
+        assert_eq!(is_small, severity.is_none());
+    }
+}
+
+#[test]
 fn an_estimated_limit_is_not_stated_as_a_size() {
     let found = full_gcs_of_parallel(Some("200M"), &[(NO_ROOM, 136_694, 136_704)]);
     let f = full_old(&found).expect("a finding");
@@ -1008,8 +1032,16 @@ fn full_gcs_of_an_old_generation_with_room_are_a_note() {
         assert_eq!(f.severity, Severity::Info);
         has(&f.title, &["22 full GCs in 22 collections"]);
         has(&f.evidence, &["64.7% full", "22 came in a row"]);
-        has(&f.advice, &["next young GC", "-Xmx", "Nothing to do"]);
-        for guess in ["probably", "leak", "too large"] {
+        has(
+            &f.advice,
+            &[
+                "next young GC",
+                "too large for the young one",
+                "-Xmx",
+                "Nothing to do",
+            ],
+        );
+        for guess in ["probably", "leak"] {
             assert!(!f.advice.contains(guess), "{}", f.advice);
         }
     }

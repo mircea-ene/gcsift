@@ -5,7 +5,7 @@ use serde::Serialize;
 use std::collections::{BTreeMap, HashMap};
 
 use crate::model::{Collector, EvacuationFailure, Event, Kind, Log};
-use crate::room::{Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
+use crate::room::{Basis, Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down, size, span};
 
@@ -463,11 +463,12 @@ fn old_collections(events: &[&Event], log: &Log, s: &Summary, known: Known) -> F
             format!("{number} in {}", count(collections, "collection")),
             if known.is_slow {
                 "This usually means that the old generation has less room than the JVM expects the \
-                 next young GC to need. A larger -Xmx makes such full GCs rarer."
+                 next young GC to need, or gets objects too large for the young one. A larger \
+                 -Xmx makes such full GCs rarer."
             } else {
                 "This usually means that the old generation has less room than the JVM expects the \
-                 next young GC to need. A larger -Xmx makes such full GCs rarer. Nothing to do if \
-                 these pauses are short enough."
+                 next young GC to need, or gets objects too large for the young one. A larger \
+                 -Xmx makes such full GCs rarer. Nothing to do if these pauses are short enough."
             },
         )
     } else {
@@ -591,22 +592,20 @@ fn old_generation_after_full_gc(log: &Log) -> Option<Finding> {
     } else {
         String::new()
     };
-    let in_use = if worst.is_estimate {
-        format!(
-            "{} were still in use{place}, about {:.1}% of what it can have",
-            size(worst.after_kb),
-            percent(worst)
-        )
-    } else {
-        format!(
-            "{} of its {} were still in use{place}, {:.1}%",
-            size(worst.after_kb),
-            size(worst.limit_kb),
-            percent(worst)
-        )
+    let (after, limit) = (size(worst.after_kb), size(worst.limit_kb));
+    let percent = percent(worst);
+    let in_use = match worst.basis {
+        Basis::Proven => format!("{after} of its {limit} were still in use{place}, {percent:.1}%"),
+        Basis::Maximum => {
+            format!("{after} were still in use{place}, about {percent:.1}% of what it can have")
+        }
+        Basis::Seen => format!(
+            "{after} were still in use{place}, about {percent:.1}% of {limit}, its largest size in \
+             this log. The log does not show whether it could grow"
+        ),
     };
     Some(Finding {
-        severity: if percent(worst) > NO_ROOM_PCT {
+        severity: if percent > NO_ROOM_PCT && worst.basis != Basis::Seen {
             Severity::Critical
         } else {
             Severity::Warning

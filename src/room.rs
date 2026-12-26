@@ -52,9 +52,20 @@ pub(crate) struct OldRemainder {
     pub(crate) after_kb: u64,
     /// The size that the old generation can have.
     pub(crate) limit_kb: u64,
-    /// Whether the limit is only what the maximum heap allows. The young generation takes a part of
-    /// that, so the real one can be lower.
-    pub(crate) is_estimate: bool,
+    pub(crate) basis: Basis,
+}
+
+/// Where the limit of an old generation comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Basis {
+    /// It did not grow when it lacked room, in a heap close to its maximum.
+    Proven,
+    /// What the maximum heap allows. The young generation takes a part of that, so the real limit
+    /// can be lower.
+    Maximum,
+    /// It did not grow when it lacked room, but the log does not name the maximum heap, so the real
+    /// limit can be higher.
+    Seen,
 }
 
 /// What the full GCs left in old generations that could not grow any more, by run. A share of the
@@ -65,6 +76,7 @@ pub(crate) fn old_generations(
     log: &Log,
     is_for_room: impl Fn(&Event) -> bool,
 ) -> Vec<Vec<OldRemainder>> {
+    let mut small_heaps = small_heaps(log).into_iter();
     let runs = log.events.chunk_by(|a, b| a.run == b.run);
     runs.map(|events| {
         let maximum_kb = maximum_kb(log, events);
@@ -72,25 +84,32 @@ pub(crate) fn old_generations(
         let largest_kb = sizes.map(|old| old.capacity_kb).max().unwrap_or(0);
         // The capacity after the full GC before, if that was for lack of room.
         let mut before = None;
-        let full_gcs = events.iter().filter(|e| e.kind == Kind::Full);
-        let left = full_gcs.filter_map(|e| {
+        let with_heaps = events.iter().zip(small_heaps.by_ref());
+        let full_gcs = with_heaps.filter(|(e, _)| e.kind == Kind::Full);
+        let left = full_gcs.filter_map(|(e, small_heap)| {
             let old = e.old_generation?;
             let capacity = is_for_room(e).then_some(old.capacity_kb);
             let had_same_size = std::mem::replace(&mut before, capacity) == capacity;
-            // Two in a row lacked room, and it did not grow: it cannot.
-            let is_at_limit = capacity == Some(largest_kb) && had_same_size && !log.mixed;
-            let limit_kb = if is_at_limit {
-                old.capacity_kb
-            } else {
+            // Two in a row lacked room, and it did not grow. In a small heap that proves nothing:
+            // some flags keep the JVM from using all of -Xmx.
+            let did_not_grow =
+                capacity == Some(largest_kb) && had_same_size && small_heap.is_none() && !log.mixed;
+            let (limit_kb, basis) = match maximum_kb {
+                Some(_) if did_not_grow => (old.capacity_kb, Basis::Proven),
                 // At most, it gets all that the heap can still grow by.
-                old.capacity_kb
-                    .saturating_add(maximum_kb?.saturating_sub(old.committed_kb))
+                Some(maximum_kb) => (
+                    old.capacity_kb
+                        .saturating_add(maximum_kb.saturating_sub(old.committed_kb)),
+                    Basis::Maximum,
+                ),
+                None if did_not_grow => (old.capacity_kb, Basis::Seen),
+                None => return None,
             };
             Some(OldRemainder {
                 run: e.run,
                 after_kb: old.after_kb,
                 limit_kb,
-                is_estimate: !is_at_limit,
+                basis,
             })
         });
         left.collect()
