@@ -319,17 +319,18 @@ fn tables(at: u32, start: u32, allocated: u32, end: u32) -> String {
 
 #[test]
 fn allocation_during_a_cycle_counts() {
-    // 36 MB in the first cycle, 102 MB to the second one and 40 MB in it.
-    let s = summary(&(tables(1, 200, 36, 98) + &tables(2, 200, 40, 90)));
+    // 36 MB in the first cycle, 102 MB to the second one and 90 MB in it.
+    let s = summary(&(tables(1, 200, 36, 98) + &tables(2, 200, 90, 90)));
     let wall_s = s.wall_s.unwrap();
-    close(s.alloc_mb_per_s.unwrap(), (36.0 + 102.0 + 40.0) / wall_s);
+    close(s.alloc_mb_per_s.unwrap(), (36.0 + 102.0 + 90.0) / wall_s);
 }
 
 #[test]
 fn there_is_no_allocation_rate_without_all_tables() {
     let basic = "[3.000s][info][gc] GC(2) Garbage Collection (Warmup) 200M(9%)->98M(9%)\n";
     let one = tables(1, 200, 36, 98);
-    let two = one.clone() + &tables(2, 200, 40, 90);
+    let two = one.clone() + &tables(2, 200, 90, 90);
+    assert!(summary(&two).alloc_mb_per_s.is_some());
     for text in [one, two + basic] {
         let s = summary(&text);
         assert!(s.throughput_pct.is_some());
@@ -348,31 +349,34 @@ fn there_is_no_allocation_rate_without_all_tables() {
     );
 }
 
+/// The tables of a part of a collection on JDK 25, in MB. Pages that ZGC filled with survivors count
+/// as allocated in the statistics of the young generation.
+fn age_table(at: u32, id: u32, part: &str, live: u32, garbage: u32) -> String {
+    let reloc = format!("[{at}.000s][info][gc,reloc    ] GC({id}) {part}:");
+    let heap = format!("[{at}.000s][info][gc,heap     ] GC({id}) {part}:");
+    format!(
+        "{reloc} Age Table:\n\
+         {reloc}                    Live             Garbage             Small              Medium             Large\n\
+         {reloc} Eden              {live}M (27%)           {garbage}M (1%)          35 / 0              0 / 0              0 / 0\n\
+         {reloc} Survivor 1        24M (10%)           5M (2%)          15 / 2              0 / 0              0 / 0\n\
+         {heap} Young Generation Statistics:\n\
+         {heap}      Used:       90M (90%)         236M (92%)         236M (92%)         90M (92%)\n\
+         {heap} Allocated:         -                 0M (0%)            2M (1%)           700M (14%)\n"
+    )
+}
+
 #[test]
-fn allocation_is_that_of_the_young_generation() {
-    let young = |at: u32, id: u32, part: &str, start: u32, allocated: u32, end: u32| {
-        let heap = format!("[{at}.000s][info][gc,heap     ] GC({id}) {part}:");
-        format!(
-            "{heap} Heap Statistics:\n\
-             {heap}      Used:       999M (90%)         999M (92%)         999M (92%)         999M (92%)         999M (92%)         999M (87%)\n\
-             {heap} Young Generation Statistics:\n\
-             {heap}      Used:       {start}M (90%)         236M (92%)         236M (92%)         {end}M (92%)\n\
-             {heap} Allocated:         -                 0M (0%)            2M (1%)           {allocated}M (14%)\n"
-        )
-    };
-    let old = "\
-[3.000s][info][gc,heap     ] GC(1) O: Old Generation Statistics:
-[3.000s][info][gc,heap     ] GC(1) O:      Used:       7M (90%)         7M (92%)         7M (92%)         7M (92%)
-[3.000s][info][gc,heap     ] GC(1) O: Allocated:         -                 0M (0%)            2M (1%)           800M (14%)
-";
+fn allocation_is_what_the_youngest_objects_took() {
     let text = [
-        young(1, 0, "y", 60, 5, 20),
-        "[1.000s][info][gc] GC(0) Minor Collection (Warmup) 260M(9%)->98M(9%) 0.001s\n".into(),
-        // The young part of a major collection, and a minor one that ends before it does.
-        young(2, 1, "Y", 50, 7, 10),
-        young(3, 2, "y", 30, 3, 10),
-        "[3.000s][info][gc] GC(2) Minor Collection (Warmup) 260M(9%)->98M(9%) 0.001s\n".into(),
-        old.into(),
+        age_table(1, 0, "y", 60, 5),
+        "[1.000s][info][gc] GC(0) Minor Collection (Warmup) 65M(9%)->98M(9%) 0.001s\n".into(),
+        // A major collection for System.gc() goes through the young generation twice, and a minor
+        // one can end before it does.
+        age_table(2, 1, "Y", 50, 7),
+        age_table(2, 1, "Y", 0, 1),
+        age_table(3, 2, "y", 30, 3),
+        "[3.000s][info][gc] GC(2) Minor Collection (Warmup) 65M(9%)->98M(9%) 0.001s\n".into(),
+        age_table(3, 1, "O", 800, 800),
         "[4.000s][info][gc] GC(1) Major Collection (Warmup) 260M(9%)->98M(9%) 0.001s\n".into(),
         "[4.006s][info][gc,phases] GC(1) O: Pause Relocate Start 0.001ms\n".into(),
     ]
@@ -382,8 +386,78 @@ fn allocation_is_that_of_the_young_generation() {
     close(s.wall_s.unwrap(), 4.0);
     close(
         s.alloc_mb_per_s.unwrap(),
-        (5.0 + 30.0 + 7.0 + 20.0 + 3.0) / 4.0,
+        f64::from(60 + 5 + 50 + 7 + 1 + 30 + 3) / 4.0,
     );
+}
+
+#[test]
+fn a_collection_can_find_that_nothing_was_allocated() {
+    let end = |at: u32| {
+        format!(
+            "[{at}.000s][info][gc] GC({at}) Minor Collection (Allocation Stall) 65M(9%)->98M(9%) 0.001s\n"
+        )
+    };
+    let table = |at: u32| age_table(at, at, "y", 60, 5);
+    let empty = table(3).replace("60M (27%)           5M", "-                 0M");
+    // An empty young generation has no table of ages.
+    let unused = |live: u32, garbage: u32| {
+        let heap = "[4.000s][info][gc,heap     ] GC(4) y:";
+        format!(
+            "{heap}      Live:         -                 {live}M (0%)            0M (0%)            0M (0%)\n\
+             {heap}   Garbage:         -                 {garbage}M (0%)            0M (0%)            0M (0%)\n"
+        )
+    };
+    let pause = "[4.000s][info][gc,phases] GC(4) y: Pause Mark End 0.001ms\n";
+    let allocated_mb = |last: String| {
+        let parts = [
+            table(2),
+            end(2),
+            empty.clone(),
+            end(3),
+            last,
+            pause.into(),
+            end(4),
+        ];
+        let s = summary(&parts.concat());
+        Some(s.alloc_mb_per_s? * s.wall_s?)
+    };
+    close(allocated_mb(unused(0, 0)).unwrap(), 65.0);
+    for used in [String::new(), unused(1, 0), unused(0, 1)] {
+        assert_eq!(allocated_mb(used), None);
+    }
+}
+
+#[test]
+fn there_is_no_allocation_rate_of_two_generations_without_age_tables() {
+    let with = [
+        age_table(1, 0, "y", 60, 5),
+        "[1.000s][info][gc] GC(0) Minor Collection (Warmup) 65M(9%)->98M(9%) 0.001s\n".into(),
+        age_table(2, 1, "y", 60, 5),
+        "[2.000s][info][gc] GC(1) Minor Collection (Warmup) 65M(9%)->98M(9%) 0.001s\n".into(),
+        "[2.000s][info][gc,phases] GC(1) y: Pause Mark End 0.001ms\n".into(),
+    ]
+    .concat();
+    assert!(summary(&with).alloc_mb_per_s.is_some());
+    let without: String = with
+        .split_inclusive('\n')
+        .filter(|l| !l.contains("Eden") && !l.contains("Age Table"))
+        .collect();
+    assert_eq!(summary(&without).alloc_mb_per_s, None);
+}
+
+#[test]
+fn a_log_too_short_to_tell_has_no_allocation_rate() {
+    // More was allocated before the first collection than from there on: 200 MB, and then 199 MB.
+    let text = tables(1, 200, 36, 98) + &tables(2, 200, 61, 90);
+    assert_eq!(summary(&text).alloc_mb_per_s, None);
+    // The heap was full before the first collection, and no collection found room.
+    let text = tables(1, 256, 0, 256) + &tables(2, 256, 0, 256);
+    assert_eq!(summary(&text).alloc_mb_per_s, None);
+    let rate = row(&text_report(&text), "Allocation rate");
+    assert!(rate.starts_with("not available"), "{rate}");
+    // Of a log that begins later, what is in use at first says nothing.
+    let later = text.replace("GC(1)", "GC(8)").replace("GC(0)", "GC(7)");
+    assert_eq!(summary(&later).alloc_mb_per_s, Some(0.0));
 }
 
 #[test]
@@ -477,12 +551,60 @@ fn overlapping_cycles_are_one_run_with_any_decorators() {
             assert!(!log.times_unclear, "{name} {keep:?}");
             assert_eq!(log.warnings, Vec::<String>::new(), "{name} {keep:?}");
             assert_eq!(log.events.len(), whole.events.len(), "{name} {keep:?}");
-            assert_eq!(log.stalls, whole.stalls, "{name} {keep:?}");
+            for (part, all) in [
+                (log.stalls.allocation, whole.stalls.allocation),
+                (log.stalls.relocation, whole.stalls.relocation),
+            ] {
+                assert_eq!(part.count, all.count, "{name} {keep:?}");
+                close(part.total_ms, all.total_ms);
+            }
         }
         for keep in [&[0, 1, 2, 3][..], &[1, 2, 3], &[0, 2, 3]] {
             let twice = strip(&raw, keep).repeat(2);
             assert_eq!(log(&twice).runs, 2, "{name} {keep:?}");
         }
+    }
+}
+
+/// A long major collection, with minor ones that start and end during it.
+fn overlapping(clocks: &str) -> String {
+    let mut lines = Vec::new();
+    let mut add = |at: f64, message: &str| {
+        let stamp = match clocks {
+            "uptime" => format!("[{at:.3}s]"),
+            "wall" => format!("[2026-12-26T10:00:{at:06.3}+0000]"),
+            _ => String::new(),
+        };
+        lines.push(format!("{stamp}[info][gc] {message}\n"));
+    };
+    let minor = "Minor Collection (Allocation Rate)";
+    let major = "Major Collection (Proactive)";
+    let sizes = "132M(52%)->64M(25%) 0.002s";
+    add(0.006, "Using The Z Garbage Collector");
+    let mut at = 0.1;
+    for first in (0..24).step_by(6) {
+        add(at, &format!("GC({first}) {major}"));
+        for id in first + 1..first + 6 {
+            at += 0.5;
+            add(at, &format!("GC({id}) {minor}"));
+            add(at + 0.1, &format!("GC({id}) y: Pause Mark Start 0.010ms"));
+            add(at + 0.2, &format!("GC({id}) {minor} {sizes}"));
+        }
+        at += 0.5;
+        add(at, &format!("GC({first}) {major} {sizes}"));
+        at += 0.1;
+    }
+    lines.concat()
+}
+
+#[test]
+fn minor_collections_within_a_major_one_are_no_mix() {
+    for clocks in ["uptime", "wall", ""] {
+        let log = log(&overlapping(clocks));
+        assert_eq!((log.runs, log.mixed), (1, false), "{clocks:?}");
+        assert!(!log.times_unclear, "{clocks:?}");
+        assert_eq!(log.warnings, Vec::<String>::new(), "{clocks:?}");
+        assert_eq!(log.events.len(), 44, "{clocks:?}");
     }
 }
 
@@ -579,11 +701,60 @@ fn allocation_stalls_are_critical() {
     let f = &found[0];
     assert_eq!(f.severity, Severity::Critical);
     assert_eq!(f.title, "2 allocation stalls, the longest 10.000 s");
-    for part in ["12.000 s in total", "one thread, not the whole application"] {
+    for part in [
+        "12.000 s in total",
+        "one thread, not the whole application",
+        // The first one began before the JVM did, by its length.
+        "between 0.000 s and 2.000 s",
+    ] {
         assert!(f.evidence.contains(part), "{}", f.evidence);
     }
     for part in ["-Xmx", "-XX:ConcGCThreads"] {
         assert!(f.advice.contains(part), "{}", f.advice);
+    }
+}
+
+#[test]
+fn stalls_say_when_they_happened() {
+    let evidence = |text: &str| findings(text)[0].evidence.clone();
+    let stalls = "\
+[0.070s][info][gc] Allocation Stall (main) 10.000ms
+[0.050s][info][gc] Allocation Stall (worker) 5.000ms
+[0.740s][info][gc] Allocation Stall (main) 1.000ms
+";
+    let got = evidence(stalls);
+    assert!(
+        got.contains("between 0.045 s and 0.740 s of JVM uptime"),
+        "{got}"
+    );
+    let got = evidence("[0.070s][info][gc] Relocation Stall (main) 10.000ms\n");
+    assert!(got.contains("at 0.070 s of JVM uptime"), "{got}");
+
+    let wall = |at: &str| {
+        format!("[2026-12-26T10:00:{at}+0000][info][gc] Allocation Stall (main) 10.000ms\n")
+    };
+    let log = log(&(wall("01.000") + &wall("02.500")));
+    let got = find(&log, &summarize(&log))[0].evidence.clone();
+    let period = "between 2026-12-26 10:00:00.990 and 2026-12-26 10:00:02.500 UTC";
+    assert!(got.contains(period), "{got}");
+
+    // Nothing tells when, or two JVMs count from different starts.
+    let no_time = "[info][gc] Allocation Stall (main) 1.000ms\n";
+    let some = format!("{no_time}{no_time}[9.000s]{no_time}");
+    let twice = format!("{BANNER}{stalls}").repeat(2);
+    let two_clocks = format!(
+        "[1.000s]{no_time}[2026-12-26T10:00:01.000+0000][info][gc] Relocation Stall (main) 1.000ms\n\
+         [2026-12-26T10:00:01.000+0000]{no_time}"
+    );
+    let mut jvms = jvm(0.0, 12, true, "uptime");
+    jvms.extend(jvm(3.5, 12, true, "uptime"));
+    jvms.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mixed: String = jvms.into_iter().map(|(_, line)| line).collect();
+    let mixed = format!("{mixed}[13.000s]{no_time}");
+    for text in [no_time, &some, &twice, &two_clocks, &mixed] {
+        let log = self::log(&format!("{BANNER}{text}"));
+        let got = find(&log, &summarize(&log))[0].evidence.clone();
+        assert!(!got.contains("between") && !got.contains(" at "), "{got}");
     }
 }
 
@@ -623,6 +794,36 @@ fn running_out_of_memory_is_critical() {
     assert!(found.iter().all(|f| f.severity == Severity::Critical));
     assert_eq!(found[0].title, "The application ran out of memory");
     assert!(found[0].evidence.starts_with("2 allocations failed"));
+}
+
+#[test]
+fn advice_for_lack_of_memory_fits_how_full_the_heap_was() {
+    let out_of_memory = |max: &str, after: &str| {
+        let text = format!(
+            "{max}[1.0s][info][gc] GC(0) Garbage Collection (Warmup) 226M(9%)->{after}\n\
+             [1.1s][info][gc] Allocation Stall (main) 5.000ms\n\
+             [1.1s][info][gc] Out Of Memory (main)\n"
+        );
+        let found = findings(&text);
+        assert_eq!(found.len(), 2, "{found:?}");
+        for f in &found {
+            assert!(!f.evidence.contains("was full"), "{}", f.evidence);
+        }
+        found[0].clone()
+    };
+    let max = "[0.5s][info][gc,heap] GC(0) Max Capacity: 512M(100%)\n";
+    // One array larger than what was free.
+    let f = out_of_memory(max, "18M(4%)");
+    assert!(f.evidence.contains("18 MB of 512 MB"), "{}", f.evidence);
+    assert!(f.advice.contains("very large array"), "{}", f.advice);
+    assert!(!f.advice.contains("leak"), "{}", f.advice);
+    let f = out_of_memory(max, "500M(98%)");
+    assert!(f.evidence.contains("500 MB of 512 MB"), "{}", f.evidence);
+    assert!(f.advice.contains("leak"), "{}", f.advice);
+    // Without the maximum heap, both are possible.
+    let f = out_of_memory("", "18M(4%)");
+    assert!(f.advice.contains("very large array"), "{}", f.advice);
+    assert!(f.advice.contains("keeps growing"), "{}", f.advice);
 }
 
 #[test]
@@ -690,6 +891,10 @@ fn stalls_show_in_every_part_of_the_report() {
         (&2.into(), &2.into())
     );
     assert_eq!(stalls["max_ms"], 10000.0);
+    assert_eq!(
+        json["summary"]["collections_by_cause"],
+        serde_json::json!([{"cause": "Allocation Stall", "count": 1}])
+    );
     let page = report::html(&log, &s, &find(&log, &s));
     let (_, chart) = page.split_once("<figure id=\"pauses\">").unwrap();
     let (chart, _) = chart.split_once("</figure>").unwrap();
@@ -724,7 +929,8 @@ fn a_basic_log_says_that_pauses_are_missing() {
             ("max pause", false),
             ("P99 pause", false),
             ("longest stall", true),
-            ("full GCs", false),
+            // ZGC has none.
+            ("full GCs", true),
             ("throughput", false),
         ]
     );
@@ -756,14 +962,31 @@ fn check_never_ignores_stalls() {
         ..max_pause(1e9)
     };
     assert!(!stall_verdict(STALLS, &own).unwrap().pass);
-    // No limit fits them.
-    let other = Limits {
-        min_throughput_pct: Some(90.0),
+    let p99 = |ms| Limits {
+        p99_ms: Some(ms),
         ..none
     };
-    let verdict = stall_verdict(STALLS, &other).unwrap();
-    assert!(!verdict.pass);
-    assert!(lines(&[verdict]).contains("--max-stall-ms"));
+    assert!(!stall_verdict(STALLS, &p99(9_999.0)).unwrap().pass);
+    assert!(stall_verdict(STALLS, &p99(10_000.0)).unwrap().pass);
+    let both = Limits {
+        p99_ms: Some(1.0),
+        ..max_pause(10_000.0)
+    };
+    assert!(stall_verdict(STALLS, &both).unwrap().pass);
+    // A build does not break over a limit that nobody set, but it hears of the stalls.
+    let others = Limits {
+        min_throughput_pct: Some(90.0),
+        max_full_gcs: Some(0),
+        ..none
+    };
+    let verdicts = check(&summary(STALLS), &others);
+    assert!(verdicts.iter().all(|v| v.pass), "{verdicts:?}");
+    let text = lines(&verdicts);
+    let note = text.lines().find(|l| l.contains("stall")).unwrap();
+    assert!(note.starts_with("NOTE  "), "{text}");
+    for part in ["10.000 s", "--max-stall", "--max-pause", "--p99"] {
+        assert!(note.contains(part), "{note}");
+    }
     // Without stalls there is nothing to say, unless there is a limit.
     let calm = "[1.0s][info][gc] GC(0) Garbage Collection (Warmup) 9M(1%)->2M(1%)\n";
     assert_eq!(stall_verdict(calm, &max_pause(1.0)), None);
@@ -776,9 +999,133 @@ fn check_never_ignores_stalls() {
     let phases = "[1.0s][info][gc,phases] GC(0) Pause Mark Start 0.005ms\n";
     assert_eq!(summary(phases).stalls, None);
     assert!(row(&text_report(phases), "Allocation stalls").starts_with("not available"));
-    let verdict = stall_verdict(phases, &own).unwrap();
-    assert!(!verdict.pass);
-    assert!(lines(&[verdict]).contains("-Xlog:gc*"));
+    for limits in [own, max_pause(1e9), p99(1e9)] {
+        let verdict = stall_verdict(phases, &limits).unwrap();
+        assert!(!verdict.pass);
+        assert!(lines(&[verdict]).contains("-Xlog:gc*"));
+    }
+    let verdict = stall_verdict(phases, &others).unwrap();
+    assert!(verdict.pass);
+    let text = lines(&[verdict]);
+    assert!(
+        text.starts_with("NOTE  ") && text.contains("-Xlog:gc*"),
+        "{text}"
+    );
+}
+
+#[test]
+fn a_basic_log_keeps_a_limit_for_full_gcs() {
+    let basic = "[1.0s][info][gc] GC(0) Garbage Collection (Warmup) 9M(1%)->2M(1%)\n";
+    let limits = Limits {
+        max_full_gcs: Some(0),
+        ..Limits::default()
+    };
+    let verdicts = check(&summary(basic), &limits);
+    assert_eq!(verdicts.len(), 1, "{verdicts:?}");
+    assert!(verdicts[0].pass, "{verdicts:?}");
+    // Without any collection there is nothing to say about stalls.
+    let verdicts = check(&summary("[9.000s][info][gc,init] Version: 17\n"), &limits);
+    assert_eq!(verdicts.len(), 1, "{verdicts:?}");
+    assert!(verdicts[0].pass, "{verdicts:?}");
+    // What cannot be read may be anything.
+    let cut = format!("{basic}[1.1s][info][gc,phases] GC(1) Pau");
+    assert!(!check(&summary(&cut), &limits)[0].pass);
+}
+
+const OUT_OF_MEMORY: &str = "[1.2s][info][gc] Out Of Memory (main)\n";
+
+#[test]
+fn check_fails_when_the_application_ran_out_of_memory() {
+    let calm = "\
+[0.0s][info][gc,phases] GC(0) Pause Mark Start 0.005ms
+[1.0s][info][gc] GC(0) Garbage Collection (Warmup) 9M(1%)->2M(1%)
+";
+    let none = Limits::default();
+    let each = [
+        Limits {
+            max_pause_ms: Some(1e9),
+            ..none
+        },
+        Limits {
+            p99_ms: Some(1e9),
+            ..none
+        },
+        Limits {
+            max_stall_ms: Some(1e9),
+            ..none
+        },
+        Limits {
+            max_full_gcs: Some(99),
+            ..none
+        },
+        Limits {
+            min_throughput_pct: Some(0.0),
+            ..none
+        },
+    ];
+    for limits in each {
+        assert!(check(&summary(calm), &limits).iter().all(|v| v.pass));
+        let verdicts = check(&summary(&format!("{calm}{OUT_OF_MEMORY}")), &limits);
+        let failed: Vec<Verdict> = verdicts.into_iter().filter(|v| !v.pass).collect();
+        assert_eq!(failed.len(), 1, "{limits:?}");
+        let line = lines(&failed);
+        assert!(
+            line.starts_with("FAIL  ") && line.contains("OutOfMemoryError"),
+            "{line}"
+        );
+    }
+}
+
+#[test]
+fn compare_fails_for_more_errors_for_lack_of_memory() {
+    let one = summary(&format!("{STALLS}{OUT_OF_MEMORY}"));
+    let two = summary(&format!("{STALLS}{}", OUT_OF_MEMORY.repeat(2)));
+    let none = summary(STALLS);
+    let row = |deltas: &[Delta]| {
+        let mut found = deltas.iter().filter(|d| d.metric.contains("OutOfMemory"));
+        found.next().map(|d| (d.before, d.after, d.worse))
+    };
+    assert_eq!(row(&compare(&none, &none)), None);
+    for (before, after, is_worse) in [
+        (&none, &one, true),
+        (&one, &two, true),
+        (&two, &two, false),
+        (&two, &one, false),
+        (&one, &none, false),
+    ] {
+        let deltas = compare(before, after);
+        let (_, _, worse) = row(&deltas).unwrap();
+        assert_eq!(worse, is_worse);
+        // However much worse the rest may get.
+        let failed = failures(&deltas, 1e6);
+        assert_eq!(failed.len(), usize::from(is_worse), "{failed:?}");
+        assert!(failed.iter().all(|f| f.contains("OutOfMemory")));
+    }
+}
+
+#[test]
+fn compare_takes_very_small_differences_for_noise() {
+    let stall = |ms: f64| {
+        summary(&format!(
+            "[1.0s][info][gc] Relocation Stall (main) {ms:.3}ms\n\
+             [2.0s][info][gc,phases] GC(0) Pause Mark Start 0.010ms\n"
+        ))
+    };
+    let max = |before: &Summary, after: &Summary| {
+        let deltas = compare(before, after);
+        deltas
+            .into_iter()
+            .find(|d| d.metric == "max stall")
+            .unwrap()
+    };
+    assert!(!max(&stall(0.2), &stall(0.299)).worse);
+    assert!(max(&stall(0.2), &stall(0.3)).worse);
+    // The first stall is more than a difference in length, but a stall of 0 ms is a stall.
+    let none = summary(
+        "[2.0s][info][gc,phases] GC(0) Pause Mark Start 0.010ms\n[2.0s][info][gc] GC(0) Garbage Collection (Warmup) 9M(1%)->2M(1%)\n",
+    );
+    assert!(max(&none, &stall(0.05)).worse);
+    assert!(!max(&stall(0.0), &stall(0.05)).worse);
 }
 
 #[test]
@@ -847,6 +1194,39 @@ fn very_short_pauses_are_told_apart_in_the_charts() {
     assert!(!page.contains("(no cause)"));
 }
 
+/// The points of a line in the chart of heap sizes.
+fn heap_points(text: &str, class: &str) -> Vec<f64> {
+    let log = zgc(text);
+    let s = summarize(&log);
+    let page = report::html(&log, &s, &find(&log, &s));
+    let (_, heap) = page.split_once("<figure id=\"heap\">").unwrap();
+    let (_, path) = heap
+        .split_once(&format!("<path class=\"{class}\" d=\""))
+        .unwrap();
+    let (path, _) = path.split_once('"').unwrap();
+    let points = path.split(['M', 'L']).skip(1);
+    points
+        .map(|p| p.split_once(' ').unwrap().0.parse().unwrap())
+        .collect()
+}
+
+#[test]
+fn the_heap_before_a_long_collection_is_drawn_at_its_start() {
+    // A major collection of 6 s, with a minor one inside it.
+    let text = "\
+[2.000s][info][gc] GC(0) Minor Collection (Warmup) 50M(9%)->10M(9%) 0.000s
+[6.000s][info][gc] GC(2) Minor Collection (Warmup) 90M(9%)->50M(9%) 0.000s
+[10.000s][info][gc] GC(1) Major Collection (Warmup) 20M(9%)->80M(9%) 6.000s
+";
+    let after = heap_points(text, "after");
+    let before = heap_points(text, "before");
+    let axis = after[2];
+    let expected =
+        |tenths: &[f64]| -> Vec<f64> { tenths.iter().map(|t| (axis * t / 10.0).round()).collect() };
+    assert_eq!(after, expected(&[2.0, 6.0, 10.0]));
+    assert_eq!(before, expected(&[2.0, 4.0, 6.0]));
+}
+
 #[test]
 fn heap_sizes_of_a_cycle_are_read() {
     let log =
@@ -857,4 +1237,26 @@ fn heap_sizes_of_a_cycle_are_read() {
         total_kb: None,
     };
     assert_eq!(log.events[0].heap, Some(heap));
+}
+
+#[test]
+fn stalls_at_the_start_of_a_file_belong_to_the_jvm_before_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let at = |secs: u32, message: &str| {
+        format!("[2026-12-26T10:00:{secs:02}.000+0000][info][gc] {message}\n")
+    };
+    let cycle = "Garbage Collection (Allocation Stall) 200M(78%)->98M(38%)";
+    let first = at(0, "Using The Z Garbage Collector") + &at(5, &format!("GC(0) {cycle}"));
+    // The JVM is killed at 10 s, and another one starts at 40 s and ends at 50 s.
+    let second = at(10, "Allocation Stall (main) 1.000ms")
+        + &at(40, "Using The Z Garbage Collector")
+        + &at(50, &format!("GC(0) {cycle}"));
+    let paths = [("gc.log.0", first), ("gc.log.1", second)].map(|(name, text)| {
+        let path = dir.path().join(name);
+        fs::write(&path, text).unwrap();
+        path
+    });
+    let log = parse_files(&paths).unwrap();
+    assert_eq!(log.runs, 2);
+    close(log.wall_s.unwrap(), 10.0 + 10.0);
 }

@@ -939,27 +939,19 @@ fn zgc_stalls_show_in_every_command() {
     let (code, out) = run(&["check", &path, "--max-pause", "200ms"]);
     assert_eq!(code, 0, "{out}");
     assert!(out.contains("PASS  longest stall: "), "{out}");
-    let (code, out) = run(&[
-        "check",
-        &path,
-        "--max-pause",
-        "200ms",
-        "--max-stall-ms",
-        "1ms",
-    ]);
+    let (code, out) = run(&["check", &path, "--max-pause", "200ms", "--max-stall", "1ms"]);
     assert_eq!(code, 1);
     assert!(out.contains("FAIL  longest stall: "), "{out}");
     let (code, out) = run(&["check", &path, "--max-full-gcs", "0"]);
-    assert_eq!(code, 1);
-    assert!(
-        out.contains("none is allowed without --max-stall-ms"),
-        "{out}"
-    );
+    assert_eq!(code, 0);
+    assert!(out.contains("NOTE  longest stall: "), "{out}");
     let (code, out) = run(&["compare", &other, &path, "--fail-above", "1000"]);
     assert_eq!(code, 1);
     assert!(out.contains("FAIL  max stall is worse"), "{out}");
     let help = run(&["check", "--help"]).1;
-    assert!(help.contains("--max-stall-ms"), "{help}");
+    for part in ["--max-stall <DURATION>", "NOTE", "OutOfMemoryError"] {
+        assert!(help.contains(part), "{help}");
+    }
 }
 
 #[test]
@@ -976,6 +968,7 @@ fn running_out_of_memory_is_said_on_standard_error() {
         .arg(&log)
         .output()
         .unwrap();
+    assert_eq!(output.status.code(), Some(1));
     let err = String::from_utf8(output.stderr).unwrap();
     assert!(err.contains("ran out of memory"), "{err}");
 }

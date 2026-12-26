@@ -4,7 +4,10 @@ use serde::Serialize;
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::model::{Collector, EvacuationFailure, Event, Heap, Kind, Log, StallTimes, Stalls};
+use crate::line::format_utc;
+use crate::model::{
+    Clock, Collector, EvacuationFailure, Event, Heap, Kind, Log, Period, StallTimes,
+};
 use crate::room::{Basis, Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down, size, span};
@@ -51,9 +54,9 @@ pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
         humongous_allocations(log),
         throughput,
         time_to_safepoint(log),
-        out_of_memory(&log.stalls),
-        allocation_stalls(&log.stalls),
-        relocation_stalls(&log.stalls),
+        out_of_memory(log),
+        allocation_stalls(log, s),
+        relocation_stalls(log, s),
         requested_cycles(log),
         unrecognized(s),
     ];
@@ -978,18 +981,84 @@ fn main_reason(log: &Log) -> MainReason {
         .map_or(HEAP, |(reason, _)| reason)
 }
 
-fn out_of_memory(stalls: &Stalls) -> Option<Finding> {
-    (stalls.out_of_memory > 0).then(|| Finding {
+fn out_of_memory(log: &Log) -> Option<Finding> {
+    let number = log.stalls.out_of_memory;
+    let after = most_used_after_cycle(log);
+    let is_nearly_full = after.as_ref().map(Remainder::is_nearly_full);
+    let in_use = after.map_or_else(String::new, |r| {
+        format!(
+            " Up to {} of {} were still in use after a collection.",
+            size(r.after_kb),
+            size(r.limit_kb)
+        )
+    });
+    let advice = match is_nearly_full {
+        Some(true) => {
+            "Raise -Xmx, or look for a leak in a heap dump. -XX:+HeapDumpOnOutOfMemoryError writes \
+             one when this happens."
+        }
+        Some(false) => {
+            "A very large array can need more memory than is free, even in a heap that is mostly \
+             free after collections. The stack trace of the error shows what asked for it. Raise \
+             -Xmx, or allocate smaller arrays."
+        }
+        None => {
+            "Raise -Xmx. A very large array can need more memory than is free: the stack trace of \
+             the error shows what asked for it. If the heap in use after collections keeps growing, \
+             look for a leak in a heap dump."
+        }
+    };
+    (number > 0).then(|| Finding {
         severity: Severity::Critical,
         title: "The application ran out of memory".to_string(),
         evidence: format!(
-            "{} failed with an OutOfMemoryError, because the heap was full.",
-            count(stalls.out_of_memory, "allocation")
+            "{} failed with an OutOfMemoryError, because ZGC found no room for {}.{in_use}",
+            count(number, "allocation"),
+            if number == 1 { "it" } else { "them" }
         ),
-        advice: "Raise -Xmx, or look for a leak in a heap dump. \
-                 -XX:+HeapDumpOnOutOfMemoryError writes one when this happens."
-            .to_string(),
+        advice: advice.to_string(),
     })
+}
+
+/// The fullest that a cycle left the heap, of the runs that logged their maximum.
+fn most_used_after_cycle(log: &Log) -> Option<Remainder> {
+    let cycles = log.events.iter().filter(|e| !e.is_pause());
+    let left = cycles.filter_map(|e| {
+        let limit_kb = log.max_heap_kb.get(e.run as usize - 1).copied().flatten()?;
+        Some(Remainder {
+            run: e.run,
+            after_kb: e.heap?.after_kb,
+            limit_kb,
+            is_maximum: true,
+        })
+    });
+    left.filter(|r| r.limit_kb > 0)
+        .max_by(|a, b| a.percent().total_cmp(&b.percent()))
+}
+
+/// ` They happened between 0.060 s and 0.740 s of JVM uptime.` Empty if the log does not tell, or if
+/// the uptimes may be those of several JVMs.
+fn when(stalls: StallTimes, log: &Log, s: &Summary) -> String {
+    let is_clear =
+        |p: &Period| s.why_no_run_time().is_none() && (p.clock == Clock::UnixTime || log.runs == 1);
+    let Some(Period { clock, start, end }) = stalls.period.filter(is_clear) else {
+        return String::new();
+    };
+    let show = |at: f64| match clock {
+        // A length is rounded, so the start can come out just before that of the JVM.
+        Clock::Uptime => format!("{:.3} s", at.max(0.0)),
+        Clock::UnixTime => format_utc(at),
+    };
+    let clock = match clock {
+        Clock::Uptime => " of JVM uptime",
+        Clock::UnixTime => " UTC",
+    };
+    if stalls.count == 1 {
+        format!(" It ended at {}{clock}.", show(end))
+    } else {
+        let (start, end) = (show(start), show(end));
+        format!(" They happened between {start} and {end}{clock}.")
+    }
 }
 
 /// `2 allocation stalls, the longest 1.000 s`
@@ -1011,15 +1080,16 @@ fn stall_total(stalls: StallTimes) -> String {
     }
 }
 
-fn allocation_stalls(stalls: &Stalls) -> Option<Finding> {
-    let stalls = stalls.allocation;
+fn allocation_stalls(log: &Log, s: &Summary) -> Option<Finding> {
+    let stalls = log.stalls.allocation;
     (stalls.count > 0).then(|| Finding {
         severity: Severity::Critical,
         title: stall_title("allocation stall", stalls),
         evidence: format!(
-            "The heap was full, so threads had to wait until ZGC freed memory{}. Each stall holds \
-             up one thread, not the whole application.",
-            stall_total(stalls)
+            "ZGC found no room for new objects, so threads had to wait until it freed memory{}.{} \
+             Each stall holds up one thread, not the whole application.",
+            stall_total(stalls),
+            when(stalls, log, s)
         ),
         advice: "Raise -Xmx. If CPU time is left, more -XX:ConcGCThreads let ZGC free memory \
                  faster. If the heap in use after collections keeps growing, look for a leak in a \
@@ -1028,13 +1098,11 @@ fn allocation_stalls(stalls: &Stalls) -> Option<Finding> {
     })
 }
 
-fn relocation_stalls(all: &Stalls) -> Option<Finding> {
-    let stalls = all.relocation;
-    let is_long = Stalls {
-        relocation: stalls,
-        ..Stalls::default()
-    }
-    .are_serious();
+fn relocation_stalls(log: &Log, s: &Summary) -> Option<Finding> {
+    /// The longest pause that ZGC was designed to make (JEP 333).
+    const LONG_MS: f64 = 10.0;
+    let stalls = log.stalls.relocation;
+    let is_long = stalls.max_ms >= LONG_MS;
     (stalls.count > 0).then(|| Finding {
         severity: if is_long {
             Severity::Warning
@@ -1043,9 +1111,10 @@ fn relocation_stalls(all: &Stalls) -> Option<Finding> {
         },
         title: stall_title("relocation stall", stalls),
         evidence: format!(
-            "Threads had to wait for objects that ZGC was moving{}. Each stall holds up one \
+            "Threads had to wait for objects that ZGC was moving{}.{} Each stall holds up one \
              thread, not the whole application.",
-            stall_total(stalls)
+            stall_total(stalls),
+            when(stalls, log, s)
         ),
         advice: if is_long {
             "This usually means that ZGC had too little free memory to move objects to. Raise -Xmx."

@@ -3,7 +3,7 @@
 
 use super::{CollectorParser, count_unread, parse_kb, read_timed, split_group};
 use crate::line::{Line, parse_decimal};
-use crate::model::{Event, Heap, Kind, Log, StallTimes};
+use crate::model::{Clock, Event, Heap, Kind, Log, StallTimes};
 
 /// A cycle stops the application at these steps only, each for well below a millisecond.
 pub(super) const PAUSES: [&str; 3] = ["Pause Mark Start", "Pause Mark End", "Pause Relocate Start"];
@@ -62,9 +62,8 @@ pub(crate) fn is_cycle_in_order(msg: &str) -> bool {
 /// Reads pauses, cycles, stalls, and what the application allocated.
 #[derive(Default)]
 pub(super) struct ZgcParser {
-    /// Whether the table that is being read is that of the young generation. The first table of a
-    /// cycle with two generations is that of the heap, which also counts what the old one frees.
-    is_young: bool,
+    /// Whether the statistics of the young generation that are being read have no live objects.
+    has_no_live: bool,
     /// Memory in use at the start and end of the cycle, from the table that is being read.
     used: Option<(u64, u64)>,
     /// Memory in use at the end of the cycle before it.
@@ -80,36 +79,59 @@ impl ZgcParser {
         /// Columns of the table: mark start, mark end, relocate start, relocate end.
         const START: usize = 0;
         const END: usize = 3;
-        let is_wanted = match l.generation {
-            None => true,
-            Some('O') => return,
-            Some(_) => {
-                if l.msg.ends_with(" Statistics:") {
-                    self.is_young = l.msg.starts_with("Young ");
+        /// Columns of the statistics of a generation.
+        const MARKED: usize = 1;
+        /// Columns of the table of ages.
+        const LIVE: usize = 0;
+        const GARBAGE: usize = 1;
+        match l.generation {
+            // Eden is what was allocated since the last time that the young generation was marked.
+            // The table of allocations is no help: it counts pages that ZGC fills with survivors.
+            Some('y' | 'Y') => {
+                if l.msg == "Age Table:" {
+                    self.found_table(l);
+                } else if let Some(row) = l.msg.strip_prefix("Eden ") {
+                    // A dash stands for nothing.
+                    for size in [LIVE, GARBAGE].map(|at| column(row, at)) {
+                        self.allocated_kb = self.allocated_kb.saturating_add(size.unwrap_or(0));
+                    }
+                } else if let Some(row) = l.msg.strip_prefix("Live: ") {
+                    self.has_no_live = column(row, MARKED) == Some(0);
+                } else if let Some(row) = l.msg.strip_prefix("Garbage: ")
+                    // An empty generation has no table of ages.
+                    && self.has_no_live
+                    && column(row, MARKED) == Some(0)
+                {
+                    self.found_table(l);
                 }
-                self.is_young
             }
-        };
-        if !is_wanted {
-            return;
+            Some(_) => {}
+            None => {
+                if let Some(row) = l.msg.strip_prefix("Used: ") {
+                    self.used = column(row, START).zip(column(row, END));
+                } else if let Some(row) = l.msg.strip_prefix("Allocated: ")
+                    // The first column is a dash.
+                    && let Some(during_kb) = column(row, END)
+                    && let Some((start_kb, end_kb)) = self.used.take()
+                {
+                    let left_kb = self.left_kb.replace(end_kb);
+                    let before_kb = left_kb.map_or(0, |left| start_kb.saturating_sub(left));
+                    for kb in [before_kb, during_kb] {
+                        self.allocated_kb = self.allocated_kb.saturating_add(kb);
+                    }
+                    self.found_table(l);
+                }
+            }
         }
-        if let Some(row) = l.msg.strip_prefix("Used: ") {
-            self.used = column(row, START).zip(column(row, END));
-        } else if let Some(row) = l.msg.strip_prefix("Allocated: ")
-            // The first column is a dash.
-            && let Some(during_kb) = column(row, END)
-            && let Some((start_kb, end_kb)) = self.used.take()
-            && let Some(id) = l.gc_id
-        {
-            let before_kb = self.left_kb.map_or(0, |left| start_kb.saturating_sub(left));
-            self.left_kb = Some(end_kb);
-            self.allocated_kb = self.allocated_kb.saturating_add(before_kb + during_kb);
-            if !self.with_table.contains(&id) {
-                self.with_table.push(id);
-            }
-            if self.with_table.len() > MAX_OPEN_CYCLES {
-                self.with_table.remove(0);
-            }
+    }
+
+    fn found_table(&mut self, l: &Line) {
+        let Some(id) = l.gc_id.filter(|id| !self.with_table.contains(id)) else {
+            return;
+        };
+        self.with_table.push(id);
+        if self.with_table.len() > MAX_OPEN_CYCLES {
+            self.with_table.remove(0);
         }
     }
 
@@ -150,7 +172,7 @@ impl ZgcParser {
 impl CollectorParser for ZgcParser {
     fn line(&mut self, l: &Line, out: &mut Log) {
         if l.gc_id.is_none() {
-            stall(l.msg, out);
+            stall(l, out);
             return;
         }
         // Most lines are rows of tables, and most of the others are steps beside the application.
@@ -190,7 +212,8 @@ impl CollectorParser for ZgcParser {
 }
 
 /// Reads `Allocation Stall (main) 10.921ms`. Those of GC threads have a GC id, and are not read.
-fn stall(msg: &str, out: &mut Log) {
+fn stall(l: &Line, out: &mut Log) {
+    let msg = l.msg;
     let stalls = &mut out.stalls;
     let (kind, rest): (&mut StallTimes, &str) =
         if let Some(rest) = msg.strip_prefix(ALLOCATION_STALL) {
@@ -214,7 +237,11 @@ fn stall(msg: &str, out: &mut Log) {
     match read {
         // Not a thread of the application.
         Some(("VM Thread", _)) => {}
-        Some((_, ms)) => kind.add(ms),
+        Some((_, ms)) => {
+            let uptime = l.uptime.map(|at| (Clock::Uptime, at));
+            let end = uptime.or_else(|| Some((Clock::UnixTime, l.wall?)));
+            kind.add(ms, end);
+        }
         None => {
             stalls.unread += 1;
             out.unrecognized += 1;

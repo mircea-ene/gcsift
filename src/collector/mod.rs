@@ -81,6 +81,11 @@ pub(crate) fn can_stall(collector: Collector) -> bool {
     collector == Collector::Zgc
 }
 
+/// Whether the collector can stop the application for a collection of the whole heap.
+pub(crate) fn has_full_gcs(collector: Collector) -> bool {
+    collector != Collector::Zgc
+}
+
 /// Whether the application allocates so much while the collector works that the heaps before and
 /// after collections do not show how much.
 pub(crate) fn hides_allocation(collector: Collector) -> bool {

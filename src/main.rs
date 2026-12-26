@@ -54,7 +54,13 @@ struct ReportArgs {
 /// Fail a build when a log breaks your limits
 ///
 /// Prints PASS or FAIL for each limit. Exit code 0: all pass. 1: a limit fails, also when the log
-/// lacks the data to judge it. 2: the command or the log cannot be read.
+/// lacks the data to judge it, or the log shows an OutOfMemoryError, which only ZGC logs. 2: the
+/// command or the log cannot be read.
+///
+/// ZGC makes single threads wait (stalls) when it has no memory for them. The longest stall must
+/// keep --max-stall, or else --max-pause, or else --p99. Without any of them, a line that begins
+/// with NOTE tells of stalls and does not change the exit code. ZGC has no full GCs, so
+/// --max-full-gcs always passes for it, unless a part of the log cannot be read.
 ///
 /// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial or ZGC. Does not support
 /// JDK 8 logs. To get all figures, log with
@@ -75,10 +81,10 @@ struct CheckArgs {
     /// Longest P99 pause allowed
     #[arg(long, value_name = "DURATION", value_parser = duration_ms, group = "limits")]
     p99: Option<f64>,
-    /// Longest wait of a single thread for ZGC allowed. Without it, --max-pause is the limit for
-    /// that too
+    /// Longest wait of a single thread for ZGC (stall) allowed. Without it, --max-pause is the
+    /// limit for that too, or else --p99
     #[arg(long, value_name = "DURATION", value_parser = duration_ms, group = "limits")]
-    max_stall_ms: Option<f64>,
+    max_stall: Option<f64>,
     /// Most full GCs allowed
     #[arg(long, value_name = "N", group = "limits")]
     max_full_gcs: Option<usize>,
@@ -90,7 +96,8 @@ struct CheckArgs {
 /// Compare two logs, such as before and after a tuning change
 ///
 /// Prints pause, throughput, full GC and allocation figures of both logs and how they changed, for
-/// ZGC also those of stalls.
+/// ZGC also those of stalls. Lengths that differ by less than 0.1 ms, or pause times that differ by
+/// less than 6 ms per minute, do not count as worse.
 /// Exit code 0: compared. 1: --fail-above is given and something is worse or cannot be compared.
 /// 2: the command or a log cannot be read.
 ///
@@ -103,7 +110,8 @@ struct CompareArgs {
     before: PathBuf,
     /// The log from after the change
     after: PathBuf,
-    /// Exit with 1 if a figure is worse by more than this many percent, or rose from 0
+    /// Exit with 1 if a figure is worse by more than this many percent, or rose from 0, or if the
+    /// second log has more OutOfMemoryErrors
     #[arg(long, value_name = "PCT", value_parser = threshold)]
     fail_above: Option<f64>,
 }
@@ -216,7 +224,7 @@ fn run_check(args: &CheckArgs) -> Result<ExitCode, String> {
         p99_ms: args.p99,
         max_full_gcs: args.max_full_gcs,
         min_throughput_pct: args.min_throughput,
-        max_stall_ms: args.max_stall_ms,
+        max_stall_ms: args.max_stall,
     };
     let verdicts = check(&summary, &limits);
     print(&lines(&verdicts)).map_err(|e| format!("standard output: {e}"))?;

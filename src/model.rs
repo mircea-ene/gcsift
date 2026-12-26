@@ -113,10 +113,38 @@ pub struct StallTimes {
     pub count: u64,
     pub total_ms: f64,
     pub max_ms: f64,
+    /// `None` if one of them has no time, or if they do not have the same clock. The uptimes of
+    /// several JVM runs are not told apart.
+    #[serde(skip)]
+    pub period: Option<Period>,
+}
+
+/// From the start of the first of some events to the end of the last one, in seconds.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Period {
+    pub clock: Clock,
+    pub start: f64,
+    pub end: f64,
 }
 
 impl StallTimes {
-    pub(crate) fn add(&mut self, ms: f64) {
+    /// Adds a wait of `ms` that ended at `end`.
+    pub(crate) fn add(&mut self, ms: f64, end: Option<(Clock, f64)>) {
+        let new = end.map(|(clock, end)| Period {
+            clock,
+            start: end - ms / 1000.0,
+            end,
+        });
+        self.period = if self.count == 0 {
+            new
+        } else {
+            let both = self.period.zip(new).filter(|(a, b)| a.clock == b.clock);
+            both.map(|(a, b)| Period {
+                clock: a.clock,
+                start: a.start.min(b.start),
+                end: a.end.max(b.end),
+            })
+        };
         self.count += 1;
         self.total_ms += ms;
         self.max_ms = self.max_ms.max(ms);
@@ -143,13 +171,6 @@ pub struct Stalls {
 impl Stalls {
     pub fn count(&self) -> u64 {
         self.allocation.count + self.relocation.count
-    }
-
-    /// Whether they are more than what ZGC normally costs a thread.
-    pub fn are_serious(&self) -> bool {
-        /// The longest pause that ZGC was designed to make (JEP 333).
-        const LONG_RELOCATION_MS: f64 = 10.0;
-        self.allocation.count > 0 || self.relocation.max_ms >= LONG_RELOCATION_MS
     }
 
     pub fn total_ms(&self) -> f64 {

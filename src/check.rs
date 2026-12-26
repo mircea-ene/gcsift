@@ -2,21 +2,22 @@
 
 use std::borrow::Cow;
 
-use crate::collector::can_stall;
+use crate::collector::{can_stall, has_full_gcs};
 use crate::report::NEEDS_UPTIME;
 use crate::stats::Summary;
-use crate::units::{millis, percent_down};
+use crate::units::{count, millis, percent_down};
 
 const MAX_PAUSE: &str = "max pause";
 const P99_PAUSE: &str = "P99 pause";
 const LONGEST_STALL: &str = "longest stall";
+const OUT_OF_MEMORY: &str = "out of memory";
 const FULL_GCS: &str = "full GCs";
 const THROUGHPUT: &str = "throughput";
 
 const NO_GC: &str = "no GC in this log";
 const NO_PAUSES: &str = "the log has no pause data, -Xlog:gc* adds it";
 const NO_STALLS: &str = "the log does not show stalls, -Xlog:gc* adds them";
-const NO_STALL_LIMIT: &str = "none is allowed without --max-stall-ms";
+const NO_STALL_LIMIT: &str = "not checked without --max-stall, --max-pause or --p99";
 const TOO_SHORT: &str = "the log covers too little time to measure it";
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -25,22 +26,25 @@ pub struct Limits {
     pub p99_ms: Option<f64>,
     pub max_full_gcs: Option<usize>,
     pub min_throughput_pct: Option<f64>,
-    /// Without it, stalls must keep `max_pause_ms`. If that is not set either, serious ones fail.
+    /// Without it, stalls must keep `max_pause_ms`, or else `p99_ms`. If neither is set, they only
+    /// get a note.
     pub max_stall_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Verdict {
     pub name: &'static str,
-    pub limit: f64,
+    /// `None` for what is said without a limit. That is a note if it passes.
+    pub limit: Option<f64>,
     pub actual: Option<f64>,
     pub pass: bool,
     /// Why there is no actual value, or why it cannot be trusted.
     pub reason: Option<Cow<'static, str>>,
 }
 
-/// One verdict for each limit that is set, and one for stalls that no limit was set for. A limit
-/// fails if pauses or stalls are known to be missing.
+/// One verdict for each limit that is set. A limit fails if pauses or stalls are known to be
+/// missing. An application that ran out of memory fails whatever the limits are, and stalls that no
+/// limit was set for get a note.
 pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     // Nothing to judge is only good news if there is no sign of GC.
     let no_gc = !s.may_have_gc && s.unrecognized == 0;
@@ -58,7 +62,7 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
         };
         Verdict {
             name,
-            limit,
+            limit: Some(limit),
             actual: actual.filter(|_| !no_gc),
             pass: is_kept && missing.is_none(),
             reason,
@@ -79,21 +83,34 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
         verdict
     };
     // A thread that waits for 10 s is as bad as a pause of 10 s for whoever waits for the thread.
-    let stall = match (l.max_stall_ms, l.max_pause_ms) {
-        (Some(limit), _) => Some(stall(limit)),
-        (None, Some(limit)) => (longest_stall_ms != Some(0.0) && !no_gc).then(|| stall(limit)),
-        (None, None) => {
-            let is_serious = s.stall_times.is_some_and(|stalls| stalls.are_serious());
-            is_serious.then(|| Verdict {
-                pass: false,
-                reason: Some(Cow::from(NO_STALL_LIMIT)),
-                ..stall(0.0)
-            })
-        }
+    let stall_limit = l.max_stall_ms.or(l.max_pause_ms).or(l.p99_ms);
+    let has_nothing_to_say = no_gc || longest_stall_ms == Some(0.0);
+    let stall = match stall_limit {
+        Some(limit) => (l.max_stall_ms.is_some() || !has_nothing_to_say).then(|| stall(limit)),
+        None => (!has_nothing_to_say).then(|| Verdict {
+            name: LONGEST_STALL,
+            limit: None,
+            actual: longest_stall_ms,
+            pass: true,
+            reason: Some(Cow::from(match longest_stall_ms {
+                Some(_) => NO_STALL_LIMIT,
+                None => NO_STALLS,
+            })),
+        }),
     };
+    let out_of_memory = (s.out_of_memory > 0).then_some(Verdict {
+        name: OUT_OF_MEMORY,
+        limit: None,
+        actual: Some(s.out_of_memory as f64),
+        pass: false,
+        reason: None,
+    });
     let pauses = s.pauses.as_ref();
-    let full_gcs = pauses.map(|_| s.full_gcs as f64);
+    // Full GCs are pauses, unless the collector has none at all.
+    let shows_full_gcs = pauses.is_some() || !has_full_gcs(s.collector);
+    let full_gcs = shows_full_gcs.then_some(s.full_gcs as f64);
     [
+        out_of_memory,
         l.max_pause_ms
             .map(|limit| verdict(MAX_PAUSE, limit, pauses.map(|p| p.max_ms), at_most)),
         l.p99_ms
@@ -122,15 +139,18 @@ pub(crate) fn why_unavailable(s: &Summary) -> &'static str {
     }
 }
 
-/// One `PASS` or `FAIL` line for each verdict.
+/// One `PASS`, `FAIL` or `NOTE` line for each verdict.
 pub fn lines(verdicts: &[Verdict]) -> String {
     verdicts.iter().map(line).collect()
 }
 
 fn line(v: &Verdict) -> String {
     let result = if v.pass { "PASS" } else { "FAIL" };
+    let Some(limit) = v.limit else {
+        return line_without_limit(v);
+    };
     let (actual, limit) = match v.name {
-        FULL_GCS => (v.actual.map(|n| n.to_string()), v.limit.to_string()),
+        FULL_GCS => (v.actual.map(|n| n.to_string()), limit.to_string()),
         THROUGHPUT => {
             // Rounding must not make the value look like it is on the other side of the limit.
             let shown = v.actual.map(|pct| {
@@ -138,25 +158,25 @@ fn line(v: &Verdict) -> String {
                 let looks_kept = rounded
                     .strip_suffix('%')
                     .and_then(|number| number.parse::<f64>().ok())
-                    .is_some_and(|number| number >= v.limit);
+                    .is_some_and(|number| number >= limit);
                 if looks_kept == (v.pass || v.reason.is_some()) {
                     rounded
                 } else {
                     format!("{pct}%")
                 }
             });
-            (shown, format!("at least {}%", v.limit))
+            (shown, format!("at least {limit}%"))
         }
         _ => match v.actual {
             // Different values that round to the same text are shown in full.
             Some(ms)
-                if ms != v.limit
-                    && (millis(ms) == millis(v.limit)
-                        || format!("{ms:.3}") == format!("{:.3}", v.limit)) =>
+                if ms != limit
+                    && (millis(ms) == millis(limit)
+                        || format!("{ms:.3}") == format!("{limit:.3}")) =>
             {
-                (Some(format!("{ms} ms")), format!("{} ms", v.limit))
+                (Some(format!("{ms} ms")), format!("{limit} ms"))
             }
-            actual => (actual.map(millis), millis(v.limit)),
+            actual => (actual.map(millis), millis(limit)),
         },
     };
     let reason = v.reason.as_deref().unwrap_or_default();
@@ -168,6 +188,20 @@ fn line(v: &Verdict) -> String {
         None => format!("not available, {reason}"),
     };
     format!("{result}  {}: {actual} (limit {limit})\n", v.name)
+}
+
+fn line_without_limit(v: &Verdict) -> String {
+    let result = if v.pass { "NOTE" } else { "FAIL" };
+    let reason = v.reason.as_deref().unwrap_or_default();
+    let what = match v.actual {
+        Some(n) if v.name == OUT_OF_MEMORY => format!(
+            "{} failed with an OutOfMemoryError",
+            count(n as u64, "allocation")
+        ),
+        Some(ms) => format!("{}, {reason}", millis(ms)),
+        None => format!("not available, {reason}"),
+    };
+    format!("{result}  {}: {what}\n", v.name)
 }
 
 #[cfg(test)]

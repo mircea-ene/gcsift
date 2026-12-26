@@ -17,7 +17,7 @@ pub(super) const NEEDS_PAUSES: &str = "no pauses in this log, -Xlog:gc* logs all
 
 const NEEDS_STALLS: &str = "-Xlog:gc* logs them";
 const NEEDS_TABLES: &str =
-    "needs two collections with the heap tables that -Xlog:gc* logs, in one JVM run";
+    "needs the heap tables that -Xlog:gc* logs, of more collections in one JVM run";
 
 pub(super) const WARNINGS_TITLE: &str = "About the input (numbers may be affected)";
 pub(super) const CAUSES_TITLE: &str = "Pauses by cause (times in ms)";

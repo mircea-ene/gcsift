@@ -66,7 +66,11 @@ pub struct Summary {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stall_times: Option<Stalls>,
     /// Collections that ran beside the application, by cause, most frequent first.
-    #[serde(skip)]
+    #[serde(
+        rename = "collections_by_cause",
+        skip_serializing_if = "Vec::is_empty",
+        serialize_with = "cycles_as_objects"
+    )]
     pub cycles: Vec<(String, usize)>,
     #[serde(skip)]
     pub unread_stalls: u64,
@@ -233,6 +237,23 @@ fn causes_as_objects<S: Serializer>(
     serializer.collect_seq(by_cause.iter().map(|(cause, stats)| Entry { cause, stats }))
 }
 
+/// Writes `{"cause": .., "count": ..}` instead of a pair for each cause.
+fn cycles_as_objects<S: Serializer>(
+    cycles: &[(String, usize)],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct Entry<'a> {
+        cause: &'a str,
+        count: usize,
+    }
+    serializer.collect_seq(
+        cycles
+            .iter()
+            .map(|&(ref cause, count)| Entry { cause, count }),
+    )
+}
+
 fn pause_stats(mut durations: Vec<f64>) -> Option<PauseStats> {
     durations.sort_unstable_by(f64::total_cmp);
     let total_ms: f64 = durations.iter().sum();
@@ -267,14 +288,19 @@ fn allocated_kb(events: &[Event]) -> Option<u64> {
 
 /// What the log says was allocated during cycles and between them. `None` if no run has two cycles
 /// that tell, or if one does not tell although it began within the log. A run whose first lines are
-/// missing can begin with the ends of such cycles.
+/// missing can begin with the ends of such cycles. `None` also if a JVM may have allocated more
+/// before its first cycle, which can be missing here, than after it.
 fn allocated_in_cycles_kb(events: &[Event]) -> Option<u64> {
     let (mut allocated, mut has_two) = (0_u64, false);
+    let mut before_first_kb = 0_u64;
     for events in events.chunk_by(|a, b| a.run == b.run) {
         let mut least_id = None;
         for cycle in events.iter().filter(|e| !e.is_pause()) {
             match (cycle.allocated_kb, least_id) {
                 (Some(kb), known) => {
+                    if let (Some(0), Some(heap)) = (cycle.gc_id, cycle.heap) {
+                        before_first_kb = before_first_kb.saturating_add(heap.before_kb);
+                    }
                     allocated = allocated.saturating_add(kb);
                     has_two |= known.is_some();
                     least_id = known.or(Some(cycle.gc_id)).min(Some(cycle.gc_id));
@@ -288,7 +314,7 @@ fn allocated_in_cycles_kb(events: &[Event]) -> Option<u64> {
             return None;
         }
     }
-    has_two.then_some(allocated)
+    (has_two && allocated >= before_first_kb).then_some(allocated)
 }
 
 #[cfg(test)]

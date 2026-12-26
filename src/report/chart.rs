@@ -154,11 +154,27 @@ impl Timeline {
 
     /// Where an event is, from 0 to 1.
     fn at(&self, i: usize, e: &Event) -> f64 {
-        let value = match self.scale {
+        self.position(e.run, self.end(i, e))
+    }
+
+    /// Where an event began, from 0 to 1. The same as its end if the axis does not show time.
+    fn start_of(&self, i: usize, e: &Event) -> f64 {
+        let length = match self.scale {
+            Scale::Number(_) => 0.0,
+            _ => e.duration_ms / 1000.0,
+        };
+        self.position(e.run, self.end(i, e) - length)
+    }
+
+    fn end(&self, i: usize, e: &Event) -> f64 {
+        match self.scale {
             Scale::Number(_) => i as f64 + 1.0,
             _ => e.time.unwrap_or_default(),
-        };
-        let run = &self.runs[&e.run];
+        }
+    }
+
+    fn position(&self, run: u32, value: f64) -> f64 {
+        let run = &self.runs[&run];
         ((run.offset + value - run.start) / self.total).clamp(0.0, 1.0)
     }
 
@@ -689,6 +705,12 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
             Some(Collection {
                 event: i,
                 at: timeline.at(i, e),
+                // Pauses are too short to show it. The heap can change much during a cycle.
+                before_at: if e.is_pause() {
+                    timeline.at(i, e)
+                } else {
+                    timeline.start_of(i, e)
+                },
                 before_kb: heap.before_kb,
                 after_kb: heap.after_kb,
             })
@@ -698,6 +720,10 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
         let why = "no heap sizes of collections in this log, -Xlog:gc* logs them";
         return missing("heap", title, why);
     }
+    let has_cycles_without_length = collections
+        .iter()
+        .map(|c| &log.events[c.event])
+        .any(|e| !e.is_pause() && e.duration_ms == 0.0);
     let most_before = collections
         .iter()
         .map(|c| c.before_kb)
@@ -762,15 +788,22 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
     }
     // Neighbors in a mixed log can come from different JVMs.
     let is_joined = |a: &Collection, b: &Collection| !s.mixed && run_of(a) == run_of(b);
-    let lines: Vec<&[Collection]> = shown.chunk_by(is_joined).collect();
+    // Minor collections of ZGC can begin and end within a major one.
+    let mut by_start = shown.clone();
+    by_start.sort_by(|a, b| a.before_at.total_cmp(&b.before_at));
     // Use before a collection is higher, so it is drawn last to stay visible.
-    let used: [(&str, Used); 2] = [("after", |c| c.after_kb), ("before", |c| c.before_kb)];
-    for (class, used) in used {
+    let used: [(&str, &[Collection], Used); 2] = [
+        ("after", &shown, |c| (c.at, c.after_kb)),
+        ("before", &by_start, |c| (c.before_at, c.before_kb)),
+    ];
+    for (class, collections, used) in used {
         let _ = write!(out, "<path class=\"{class}\" d=\"");
-        for line in lines.iter().filter(|line| line.len() > 1) {
+        let lines = collections.chunk_by(is_joined);
+        for line in lines.filter(|line| line.len() > 1) {
             for (n, c) in line.iter().enumerate() {
                 let command = if n == 0 { 'M' } else { 'L' };
-                let _ = write!(out, "{command}{:.0} {:.1}", line_x(c.at), line_y(used(c)));
+                let (at, kb) = used(c);
+                let _ = write!(out, "{command}{:.0} {:.1}", line_x(at), line_y(kb));
             }
         }
         out.push_str("\"/>");
@@ -795,9 +828,11 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
     }
     out.push_str("</svg>");
     // A single point makes no line.
-    for (class, used) in used {
-        for line in lines.iter().filter(|line| line.len() == 1) {
-            let (x, y) = (percent(line[0].at), y(used(&line[0]) as f64));
+    for (class, collections, used) in used {
+        let lines = collections.chunk_by(is_joined);
+        for line in lines.filter(|line| line.len() == 1) {
+            let (at, kb) = used(&line[0]);
+            let (x, y) = (percent(at), y(kb as f64));
             let _ = write!(
                 out,
                 "<circle class=\"{class}\" cx=\"{x}\" cy=\"{y:.1}\" r=\"3\"/>"
@@ -834,6 +869,14 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
     if s.mixed {
         notes.push_str(" Points are not joined, because neighbors can come from different JVMs.");
     }
+    if collections.iter().any(|c| c.before_at < c.at) {
+        notes.push_str(" The use before a collection is drawn at its start.");
+    } else if has_cycles_without_length {
+        notes.push_str(
+            " The use before a collection is drawn at its end too, because this log shows no \
+             length for it.",
+        );
+    }
     match max_heap(&s.max_heap_kb) {
         None => notes.push_str(" The maximum heap is not in this log."),
         Some(max) if near.is_none() => {
@@ -867,12 +910,14 @@ struct Collection {
     event: usize,
     /// Where it is on the axis, from 0 to 1.
     at: f64,
+    /// Where the size before it is drawn.
+    before_at: f64,
     before_kb: u64,
     after_kb: u64,
 }
 
-/// Takes one of the sizes of a collection.
-type Used = fn(&Collection) -> u64;
+/// Takes one of the sizes of a collection, and where it is on the axis.
+type Used = fn(&Collection) -> (f64, u64);
 
 /// The maximum heap of each run that logged it, with the part of the axis it is for.
 fn limits(log: &Log, timeline: &Timeline) -> Vec<(f64, f64, u64)> {

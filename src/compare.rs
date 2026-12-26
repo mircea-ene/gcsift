@@ -9,10 +9,19 @@ use crate::units::{count, millis, percent_down};
 /// Below this, one pause moves the high percentiles.
 const FEW_PAUSES: usize = 30;
 
+/// Pauses and stalls whose lengths differ by less than this are alike: two runs of one setup differ
+/// by that much, and nobody can notice it.
+const LEAST_MS: f64 = 0.1;
+
+/// The same for the sum of all pauses in a minute, which has the noise of each: 0.01% of the time.
+const LEAST_MS_PER_MINUTE: f64 = 6.0;
+
 /// Which direction of change is an improvement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Better {
     Lower,
+    /// Lower, and any rise is a failure, however small.
+    NoRise,
     Higher,
     Neither,
 }
@@ -23,7 +32,11 @@ struct Metric {
     kind: Kind,
 }
 
-const fn pause_metric(name: &'static str, value: fn(&Summary) -> Option<f64>) -> Metric {
+const fn pause_metric(
+    name: &'static str,
+    least_change: f64,
+    value: fn(&Summary) -> Option<f64>,
+) -> Metric {
     Metric {
         name,
         value,
@@ -31,6 +44,20 @@ const fn pause_metric(name: &'static str, value: fn(&Summary) -> Option<f64>) ->
             unit: Unit::Millis,
             better: Better::Lower,
             of_pauses: true,
+            least_change,
+        },
+    }
+}
+
+const fn stall_metric(name: &'static str, value: fn(&Summary) -> Option<f64>) -> Metric {
+    Metric {
+        name,
+        value,
+        kind: Kind {
+            unit: Unit::Millis,
+            better: Better::Lower,
+            of_pauses: false,
+            least_change: LEAST_MS,
         },
     }
 }
@@ -48,17 +75,18 @@ const fn other_metric(
             unit,
             better,
             of_pauses: false,
+            least_change: 0.0,
         },
     }
 }
 
 /// Rates, because two logs can cover different lengths of time.
 const METRICS: [Metric; 8] = [
-    pause_metric("P50 pause", |s| Some(s.pauses.as_ref()?.p50_ms)),
-    pause_metric("P95 pause", |s| Some(s.pauses.as_ref()?.p95_ms)),
-    pause_metric("P99 pause", |s| Some(s.pauses.as_ref()?.p99_ms)),
-    pause_metric("max pause", |s| Some(s.pauses.as_ref()?.max_ms)),
-    pause_metric("pause time per minute", |s| {
+    pause_metric("P50 pause", LEAST_MS, |s| Some(s.pauses.as_ref()?.p50_ms)),
+    pause_metric("P95 pause", LEAST_MS, |s| Some(s.pauses.as_ref()?.p95_ms)),
+    pause_metric("P99 pause", LEAST_MS, |s| Some(s.pauses.as_ref()?.p99_ms)),
+    pause_metric("max pause", LEAST_MS, |s| Some(s.pauses.as_ref()?.max_ms)),
+    pause_metric("pause time per minute", LEAST_MS_PER_MINUTE, |s| {
         Some(s.pauses.as_ref()?.total_ms * 60.0 / measured_s(s)?)
     }),
     other_metric("throughput", Unit::Percent, Better::Higher, |s| {
@@ -74,13 +102,17 @@ const METRICS: [Metric; 8] = [
 
 /// Only if one of the collectors can stall threads. The other has no stalls then.
 const STALL_METRICS: [Metric; 2] = [
-    other_metric("max stall", Unit::Millis, Better::Lower, |s| {
-        Some(stalls(s)?.max_ms())
-    }),
-    other_metric("stall time per minute", Unit::Millis, Better::Lower, |s| {
+    stall_metric("max stall", |s| Some(stalls(s)?.max_ms())),
+    stall_metric("stall time per minute", |s| {
         Some(stalls(s)?.total_ms() * 60.0 / measured_s(s)?)
     }),
 ];
+
+/// Only if one of the logs has such lines. Named after them, because only ZGC logs them.
+const OUT_OF_MEMORY: Metric =
+    other_metric("OutOfMemoryError lines", Unit::Count, Better::NoRise, |s| {
+        Some(s.out_of_memory as f64)
+    });
 
 fn stalls(s: &Summary) -> Option<Stalls> {
     let none = (!can_stall(s.collector)).then(Stalls::default);
@@ -98,11 +130,13 @@ fn measured_s(s: &Summary) -> Option<f64> {
 }
 
 /// How a figure is shown and judged.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Kind {
     unit: Unit,
     better: Better,
     of_pauses: bool,
+    /// A smaller difference is not worse.
+    least_change: f64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -128,9 +162,14 @@ pub struct Delta {
 pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
     let have_stalls = can_stall(a.collector) || can_stall(b.collector);
     let stall_metrics = STALL_METRICS.iter().filter(|_| have_stalls);
+    let ran_out = a.out_of_memory > 0 || b.out_of_memory > 0;
+    // The first stalls are more than a difference in length. Pauses have no such case: without any,
+    // there is no figure for them.
+    let are_first_stalls = stalls(a).is_some_and(|stalls| stalls.count() == 0);
     METRICS
         .iter()
         .chain(stall_metrics)
+        .chain(ran_out.then_some(&OUT_OF_MEMORY))
         .map(|metric| {
             let has_no_rate = [a, b].into_iter().all(|s| measured_s(s).is_none());
             let metric = if metric.kind.unit == Unit::PerHour && has_no_rate {
@@ -140,6 +179,12 @@ pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
             };
             let (before, after) = ((metric.value)(a), (metric.value)(b));
             let both = before.zip(after);
+            let is_new = are_first_stalls && !metric.kind.of_pauses;
+            let least_change = if is_new {
+                0.0
+            } else {
+                metric.kind.least_change
+            };
             Delta {
                 metric: metric.name,
                 before,
@@ -155,8 +200,10 @@ pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
                     }),
                 worse: both.is_some_and(|(before, after)| {
                     differ(before, after)
+                        // 0.2 to 0.3 can come out slightly below 0.1.
+                        && (after - before).abs() >= least_change - 1e-9
                         && match metric.kind.better {
-                            Better::Lower => after > before,
+                            Better::Lower | Better::NoRise => after > before,
                             Better::Higher => after < before,
                             Better::Neither => false,
                         }
@@ -209,6 +256,9 @@ fn failure(d: &Delta, max_pct: f64) -> Option<String> {
         (None, Some(_)) => Some(format!("{metric} is not available before, only after")),
         (None, None) => None,
         (Some(_), Some(_)) if !d.worse => None,
+        (Some(before), Some(after)) if d.kind.better == Better::NoRise => {
+            Some(format!("{metric} rose from {before} to {after}"))
+        }
         (Some(_), Some(_)) => {
             let Some(change) = d.change_pct else {
                 return Some(format!("{metric} rose from 0"));
@@ -297,7 +347,9 @@ pub fn table(deltas: &[Delta]) -> String {
             _ => change,
         };
         // Less than 1% is within what two runs of one setup differ by.
-        let is_marked = d.worse && d.change_pct.is_none_or(|pct| pct.abs() >= 1.0 - 1e-9);
+        let is_noise = d.kind.better != Better::NoRise
+            && d.change_pct.is_some_and(|pct| pct.abs() < 1.0 - 1e-9);
+        let is_marked = d.worse && !is_noise;
         let mark = if is_marked { "worse" } else { "" };
         out.push_str(&row(
             [d.metric, &show(d.before), &show(d.after), &change],
@@ -363,6 +415,33 @@ mod tests {
         assert_eq!(delta(&deltas, "pause time per minute").after, Some(720.0));
         assert!(delta(&deltas, "throughput").worse);
         assert!(!delta(&compare(&summary(12.0), &summary(10.0)), "P99 pause").worse);
+    }
+
+    #[test]
+    fn pauses_that_differ_by_less_than_timers_can_tell_are_not_worse() {
+        // 12.5% more, but nobody can notice it.
+        let deltas = compare(&summary(0.008), &summary(0.009));
+        assert!(table(&deltas).contains("+12.5%"));
+        assert_eq!(failures(&deltas, 10.0), Vec::<String>::new());
+        assert!(!table(&deltas).contains("worse"));
+        let is_worse = |before, after| {
+            let deltas = compare(&summary(before), &summary(after));
+            ["P50 pause", "P95 pause", "P99 pause", "max pause"].map(|m| delta(&deltas, m).worse)
+        };
+        assert_eq!(is_worse(0.0, 0.001), [false; 4]);
+        assert_eq!(is_worse(0.2, 0.299), [false; 4]);
+        assert_eq!(is_worse(0.2, 0.3), [true; 4]);
+        assert_eq!(is_worse(10.0, 10.1), [true; 4]);
+        // As many pauses of 0.2 ms more are 12 ms per minute.
+        let total = |after| {
+            delta(
+                &compare(&summary(0.1), &summary(after)),
+                "pause time per minute",
+            )
+            .worse
+        };
+        assert!(!total(0.199));
+        assert!(total(0.3));
     }
 
     #[test]
