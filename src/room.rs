@@ -60,8 +60,8 @@ pub(crate) struct OldRemainder {
 pub(crate) enum Basis {
     /// It did not grow when it lacked room, in a heap close to its maximum.
     Proven,
-    /// What the maximum heap allows. The young generation takes a part of that, so the real limit
-    /// can be lower.
+    /// What the maximum heap allows: all that the heap can still grow by, or the default part
+    /// of an old generation that stayed as it was. The real limit can differ.
     Maximum,
     /// It did not grow when it lacked room, but the log does not name the maximum heap, so the real
     /// limit can be higher.
@@ -90,18 +90,26 @@ pub(crate) fn old_generations(
             let old = e.old_generation?;
             let capacity = is_for_room(e).then_some(old.capacity_kb);
             let had_same_size = std::mem::replace(&mut before, capacity) == capacity;
-            // Two in a row lacked room, and it did not grow. In a small heap that proves nothing:
-            // some flags keep the JVM from using all of -Xmx.
-            let did_not_grow =
-                capacity == Some(largest_kb) && had_same_size && small_heap.is_none() && !log.mixed;
+            // Two in a row lacked room, and it did not grow between them.
+            let stayed = had_same_size && capacity.is_some() && !log.mixed;
+            // It never had more. In a small heap that proves nothing: some flags keep the JVM
+            // from using all of -Xmx.
+            let did_not_grow = stayed && capacity == Some(largest_kb) && small_heap.is_none();
             let (limit_kb, basis) = match maximum_kb {
                 Some(_) if did_not_grow => (old.capacity_kb, Basis::Proven),
-                // At most, it gets all that the heap can still grow by.
-                Some(maximum_kb) => (
-                    old.capacity_kb
-                        .saturating_add(maximum_kb.saturating_sub(old.committed_kb)),
-                    Basis::Maximum,
-                ),
+                Some(maximum_kb) => {
+                    // At most, it gets all that the heap can still grow by.
+                    let all_kb = maximum_kb.saturating_sub(old.committed_kb);
+                    // One that stayed as it was is not waiting for the young generation to
+                    // grow, so it gets no more than its default part, two thirds of the maximum.
+                    let by_default_kb = if stayed {
+                        old.capacity_kb.max(maximum_kb - maximum_kb / 3)
+                    } else {
+                        u64::MAX
+                    };
+                    let limit_kb = old.capacity_kb.saturating_add(all_kb);
+                    (limit_kb.min(by_default_kb), Basis::Maximum)
+                }
                 None if did_not_grow => (old.capacity_kb, Basis::Seen),
                 None => return None,
             };

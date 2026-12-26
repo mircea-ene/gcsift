@@ -1003,13 +1003,40 @@ fn an_equal_capacity_is_no_limit_while_the_heap_is_small() {
         assert_eq!(full_old(&found), None);
         assert!(found.iter().all(|f| f.severity != Severity::Critical));
     }
-    // The border is the one below which a heap counts as small: here 150 MB of 200 MB.
-    for (capacity, severity) in [(119 << 10, Some(Severity::Critical)), (118 << 10, None)] {
+    // The border is the one below which a heap counts as small: here 150 MB of 200 MB. Below it,
+    // an old generation that did not grow is judged by the two thirds that it gets by default.
+    for (capacity, severity, share) in [
+        (119 << 10, Severity::Critical, "of its 119 MB"),
+        (
+            118 << 10,
+            Severity::Warning,
+            "about 88.4% of what it can have",
+        ),
+    ] {
         let found = full_gcs_of_parallel(Some("200M"), &[(NO_ROOM, capacity - 100, capacity); 6]);
-        assert_eq!(full_old(&found).map(|f| f.severity), severity);
+        let f = full_old(&found).expect("a finding");
+        assert_eq!(f.severity, severity);
+        has(&f.evidence, &[share]);
         let is_small = found.iter().any(|f| f.title.contains("could still grow"));
-        assert_eq!(is_small, severity.is_none());
+        assert_eq!(is_small, capacity == 118 << 10);
     }
+}
+
+#[test]
+fn an_old_generation_with_its_default_part_is_full_in_a_heap_below_its_maximum() {
+    // JDK 25 with -Xms128m -Xmx800m -XX:-UseAdaptiveSizePolicy: the young generation stays at
+    // 38 MB, so the heap never gets near its maximum. The old generation stopped 1 MB below
+    // two thirds of it.
+    let found = full_gcs_of_parallel(Some("800M"), &[(NO_ROOM, 545_274, 545_280); 6]);
+    let f = full_old(&found).expect("a finding");
+    assert_eq!(f.severity, Severity::Critical);
+    has(
+        &f.evidence,
+        &["5 of 6", "532.5 MB", "about 99.8% of what it can have"],
+    );
+    // One full GC does not show that it stays as it is.
+    let found = full_gcs_of_parallel(Some("800M"), &[(NO_ROOM, 545_274, 545_280)]);
+    assert_eq!(full_old(&found), None);
 }
 
 #[test]
@@ -1085,4 +1112,146 @@ fn without_the_old_generation_all_reasons_for_full_gcs_in_a_row_are_named() {
             "leak",
         ],
     );
+}
+
+/// Full GCs back to back from this time on, each with this heap line and length.
+fn back_to_back(from: f64, full_gcs: &[(&str, f64)]) -> Vec<(f64, String)> {
+    let mut at = from;
+    let pauses = full_gcs.iter().map(|&(heap, ms)| {
+        at += ms / 1000.0 + 0.001;
+        (at, format!("Full (Allocation Failure) {heap} {ms:.3}ms"))
+    });
+    pauses.collect()
+}
+
+fn borrowed(pauses: &[(f64, String)]) -> Vec<(f64, &str)> {
+    pauses
+        .iter()
+        .map(|(at, text)| (*at, text.as_str()))
+        .collect()
+}
+
+#[test]
+fn full_gcs_that_pile_up_in_a_heap_that_does_not_grow_are_critical_whatever_its_size() {
+    // Leaks with -Xmx800m and -XX:-UseAdaptiveSizePolicy. On JDK 25 the old generation was at its
+    // maximum and the young one never grew. On JDK 17 the JVM hardly grew the heap at all.
+    for (heap, size) in [
+        ("565M->565M(571M)", "571 MB"),
+        ("142M->142M(148M)", "148 MB"),
+    ] {
+        let pauses = back_to_back(17.5, &[(heap, 9.0); 6]);
+        let f = only(generational_findings("800M", &borrowed(&pauses)));
+        assert_eq!(f.severity, Severity::Critical, "{heap}");
+        has(&f.title, &["6 full GCs", "little time to run"]);
+        has(
+            &f.evidence,
+            &["5 in a row", size, "maximum of 800 MB", "did not make room"],
+        );
+        // The log does not show whether the heap could grow, so neither is ruled out.
+        has(&f.advice, &["-Xms", "-Xmx", "leak"]);
+        for text in [&f.title, &f.advice] {
+            assert!(!text.contains("could still grow"), "{text}");
+            assert!(!text.contains("does not help"), "{text}");
+        }
+    }
+    // Steps too small to make room are no way out either.
+    let steps = [571, 572, 573, 574, 575].map(|total| format!("{0}M->{0}M({total}M)", total - 6));
+    let pauses = back_to_back(17.5, &steps.each_ref().map(|heap| (heap.as_str(), 9.0)));
+    let f = only(generational_findings("800M", &borrowed(&pauses)));
+    assert_eq!(f.severity, Severity::Critical);
+}
+
+#[test]
+fn full_gcs_in_a_row_of_a_heap_that_grows_do_not_pile_up() {
+    // From a healthy service on JDK 17 with -Xms16m -Xmx800m, after its live data had shrunk.
+    let growing = [
+        ("366M->57M(165M)", 24.043),
+        ("104M->103M(183M)", 8.983),
+        ("118M->118M(206M)", 3.339),
+        ("137M->137M(235M)", 3.977),
+        ("160M->160M(270M)", 8.428),
+        ("188M->188M(314M)", 4.400),
+    ];
+    let pauses = back_to_back(6.05, &growing);
+    let f = only(generational_findings("800M", &borrowed(&pauses)));
+    assert_eq!(f.severity, Severity::Info);
+    has(&f.title, &["could still grow"]);
+    assert!(!f.evidence.contains("in a row"), "{}", f.evidence);
+    // Much time in a growing heap is still no more than a warning.
+    let long = growing.map(|(heap, ms)| (heap, ms * 100.0));
+    let found = generational_findings("800M", &borrowed(&back_to_back(6.05, &long)));
+    assert_eq!(found.len(), 2, "{found:#?}");
+    assert!(found.iter().all(|f| f.severity == Severity::Warning));
+}
+
+#[test]
+fn a_pile_up_in_a_small_heap_is_judged_by_the_old_generation() {
+    // The end of two leaks with -Xmx800m and -XX:-UseAdaptiveSizePolicy. JDK 25 had grown the old
+    // generation to its two thirds, JDK 17 had hardly grown it.
+    let found = |after: u32, capacity: u32, from: f64| {
+        let mut text = "[0.000s][info][gc] Using Parallel\n\
+                        [0.000s][info][gc,init] Heap Max Capacity: 800M\n"
+            .to_string();
+        let (used, total) = ((after >> 10) + 20, (capacity >> 10) + 31);
+        for id in 0..6 {
+            let at = from + 0.01 * f64::from(id);
+            text += &format!(
+                "[{at:.3}s][info][gc,heap] GC({id}) ParOldGen: \
+                 {after}K({capacity}K)->{after}K({capacity}K)\n\
+                 [{at:.3}s][info][gc] GC({id}) Pause Full (Allocation Failure) \
+                 {used}M->{used}M({total}M) 9.000ms\n"
+            );
+        }
+        findings_of(&text)
+    };
+    // Full, so a larger start would not help.
+    let full = found(546_290, 546_304, 17.5);
+    assert_eq!(full.len(), 2, "{full:#?}");
+    for f in &full {
+        assert_eq!(f.severity, Severity::Critical);
+        has(&f.advice, &["Raise -Xmx", "leak"]);
+        assert!(!f.advice.contains("-Xms"), "{}", f.advice);
+    }
+    has(
+        &full[0].title,
+        &["6 full GCs left the application little time"],
+    );
+    has(
+        &full_old(&full).expect("a finding").evidence,
+        &["533.5 MB", "about 100.0% of what it can have"],
+    );
+    // Not known to be full: the log does not tell whether the JVM could grow it, so the numbers
+    // and both ways out are given.
+    // The advice on throughput agrees.
+    let slow = found(546_290, 546_304, 0.01);
+    let f = slow.iter().find(|f| f.title.contains("Throughput"));
+    let advice = &f.expect("a finding").advice;
+    has(advice, &["-Xmx"]);
+    assert!(!advice.contains("-Xms"), "{advice}");
+    let f = only(found(113_785, 114_176, 17.5));
+    assert_eq!(f.severity, Severity::Critical);
+    has(
+        &f.evidence,
+        &[
+            "maximum of 800 MB",
+            "left 111.1 MB in an old generation of 111.5 MB",
+        ],
+    );
+    has(
+        &f.advice,
+        &["-Xms", "If full GCs still pile up", "-Xmx", "leak"],
+    );
+}
+
+#[test]
+fn advice_for_a_growing_heap_does_not_rule_out_a_larger_maximum() {
+    // Nothing in a log shows that more -Xmx would not have helped.
+    let full = "Full (Allocation Failure) 140M->139M(148M) 900.000ms";
+    let pauses: Vec<_> = (1..=6).map(|n| (10.0 * f64::from(n), full)).collect();
+    let found = generational_findings("800M", &pauses);
+    let f = found.iter().find(|f| f.title.contains("full GC")).unwrap();
+    assert_eq!(f.severity, Severity::Warning);
+    has(&f.title, &["could still grow"]);
+    has(&f.advice, &["-Xms"]);
+    assert!(!f.advice.contains("does not help"), "{}", f.advice);
 }

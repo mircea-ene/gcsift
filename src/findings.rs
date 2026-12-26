@@ -4,13 +4,13 @@ use serde::Serialize;
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::model::{Collector, EvacuationFailure, Event, Kind, Log};
+use crate::model::{Collector, EvacuationFailure, Event, Heap, Kind, Log};
 use crate::room::{Basis, Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down, size, span};
 
 const MIN_THROUGHPUT_PCT: f64 = 95.0;
-/// Of the old generation, after a full GC.
+/// Of the heap or the old generation, after a full GC.
 const NEARLY_FULL_PCT: f64 = 80.0;
 const MAX_REACHING_MS: f64 = 100.0;
 const HUMONGOUS: &str = "G1 Humongous Allocation";
@@ -37,9 +37,10 @@ pub struct Finding {
 pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
     // Either says that live data takes too much room; the old generation is only a part.
     let after_full_gc = heap_after_full_gc(log).or_else(|| old_generation_after_full_gc(log));
-    let throughput = throughput(log, s);
+    let is_nearly_full = after_full_gc.is_some();
+    let throughput = throughput(log, s, is_nearly_full);
     let known = Known {
-        is_nearly_full: after_full_gc.is_some(),
+        is_nearly_full,
         is_slow: throughput.is_some(),
     };
     let mut found = full_gcs(log, s, known);
@@ -121,22 +122,58 @@ fn full_gcs(log: &Log, s: &Summary, known: Known) -> Vec<Finding> {
 
 /// The full GCs of Parallel and Serial for lack of room in the old generation.
 fn ordinary_full_gcs(log: &Log, s: &Summary, known: Known) -> Vec<Finding> {
-    let mut small = Vec::new();
-    let mut others = Vec::new();
-    for (event, heap) in log.events.iter().zip(small_heaps(log)) {
-        if event.kind == Kind::Full && Reason::of(event) == Reason::Heap {
-            match heap {
-                Some(heap) => small.push((event, heap)),
-                None => others.push(event),
-            }
-        }
-    }
-    let of_others = || old_collections(&others, log, s, known);
+    let with_heaps = log.events.iter().zip(small_heaps(log));
+    let all: Vec<(&Event, Option<SmallHeap>)> = with_heaps
+        .filter(|(e, _)| e.kind == Kind::Full && Reason::of(e) == Reason::Heap)
+        .collect();
+    let small: Vec<(&Event, SmallHeap)> = all
+        .iter()
+        .filter_map(|&(e, heap)| Some((e, heap?)))
+        .collect();
+    // A small heap in which they pile up is not growing, whatever keeps it small. The JVM hardly
+    // runs, as in a heap that has its size, so these count with the others.
+    let stuck = worst_pile_up(&events_of(&small)).map(|_| heap_sizes(&small, all.len()));
+    let others: Vec<&Event> = all
+        .iter()
+        .filter(|(_, heap)| stuck.is_some() || heap.is_none())
+        .map(|&(e, _)| e)
+        .collect();
+    let of_others = || old_collections(&others, stuck.as_deref(), log, s, known);
     let found = [
-        (!small.is_empty()).then(|| collections_of_small_heaps(&small, log, s)),
+        (!small.is_empty() && stuck.is_none()).then(|| collections_of_small_heaps(&small, log, s)),
         (!others.is_empty()).then(of_others),
     ];
     found.into_iter().flatten().collect()
+}
+
+fn events_of<'a>(small: &[(&'a Event, SmallHeap)]) -> Vec<&'a Event> {
+    small.iter().map(|&(event, _)| event).collect()
+}
+
+/// ` The heap had at most 100 MB of its maximum of 1 GB then.`, for the largest of these heaps.
+/// `all` is the number of full GCs that the text around it speaks of.
+fn heap_sizes(small: &[(&Event, SmallHeap)], all: usize) -> String {
+    let Some((_, heap)) = small.iter().max_by_key(|(_, heap)| heap.kb) else {
+        return String::new();
+    };
+    let at_most = if small.len() == 1 { "" } else { "at most " };
+    let when = if small.len() == all {
+        "then".to_string()
+    } else {
+        format!("in {} of them", small.len())
+    };
+    match heap.limit {
+        Limit::Maximum(kb) => format!(
+            " The heap had {at_most}{} of its maximum of {} {when}.",
+            size(heap.kb),
+            size(kb)
+        ),
+        Limit::Seen(kb) => format!(
+            " The heap had {at_most}{} {when}, and {} at another time.",
+            size(heap.kb),
+            size(kb)
+        ),
+    }
 }
 
 fn full_pauses(log: &Log) -> impl Iterator<Item = &Event> {
@@ -343,24 +380,15 @@ impl Cost {
 
 /// Full GCs that came because the heap had not grown yet.
 fn collections_of_small_heaps(small: &[(&Event, SmallHeap)], log: &Log, s: &Summary) -> Finding {
-    let events: Vec<&Event> = small.iter().map(|&(event, _)| event).collect();
+    let events = events_of(small);
     let cost = Cost::of(&events, log, s);
-    let mut evidence = format!("{} {}{}", length(&events), causes(&events), cost.evidence);
-    if let Some((_, heap)) = small.iter().max_by_key(|(_, heap)| heap.kb) {
-        let at_most = if small.len() == 1 { "" } else { "at most " };
-        evidence.push_str(&match heap.limit {
-            Limit::Maximum(kb) => format!(
-                " The heap had {at_most}{} of its maximum of {} then.",
-                size(heap.kb),
-                size(kb)
-            ),
-            Limit::Seen(kb) => format!(
-                " The heap had {at_most}{} then, and {} at another time.",
-                size(heap.kb),
-                size(kb)
-            ),
-        });
-    }
+    let evidence = format!(
+        "{} {}{}{}",
+        length(&events),
+        causes(&events),
+        cost.evidence,
+        heap_sizes(small, small.len())
+    );
     let (severity, advice) = if cost.level == Level::Ordinary {
         (
             Severity::Info,
@@ -369,8 +397,7 @@ fn collections_of_small_heaps(small: &[(&Event, SmallHeap)], log: &Log, s: &Summ
     } else {
         (
             Severity::Warning,
-            "Start with a larger heap: raise -Xms, up to the value of -Xmx. More -Xmx alone does \
-             not help here.",
+            "Start with a larger heap: raise -Xms, up to the value of -Xmx.",
         )
     };
     Finding {
@@ -384,8 +411,15 @@ fn collections_of_small_heaps(small: &[(&Event, SmallHeap)], log: &Log, s: &Summ
     }
 }
 
-/// Full GCs for lack of room in the old generation of a heap that had its size.
-fn old_collections(events: &[&Event], log: &Log, s: &Summary, known: Known) -> Finding {
+/// Full GCs for lack of room in the old generation of a heap that had its size. `stuck` has the
+/// sizes of a small heap in which some of them piled up.
+fn old_collections(
+    events: &[&Event],
+    stuck: Option<&str>,
+    log: &Log,
+    s: &Summary,
+    known: Known,
+) -> Finding {
     let is_one = events.len() == 1;
     let number = count(events.len(), "full GC");
     let cost = Cost::of(events, log, s);
@@ -412,12 +446,29 @@ fn old_collections(events: &[&Event], log: &Log, s: &Summary, known: Known) -> F
             " The last one left the old generation {percent:.1}% full."
         ));
     }
-    let (severity, title, advice) = if cost.level == Level::Stalled {
+    let (severity, title, advice) = if cost.level == Level::Stalled || stuck.is_some() {
         (
             Severity::Critical,
             format!("{number} left the application little time to run"),
-            "The heap is too small for what the application keeps in memory. Raise -Xmx, or look \
-             for a leak in a heap dump.",
+            // The log does not show whether the JVM could not grow that heap, or only did not.
+            if let Some(sizes) = stuck.filter(|_| !known.is_nearly_full) {
+                evidence.push_str(&format!(
+                    "{sizes} The JVM did not make room by growing it while they piled up."
+                ));
+                if let Some(old) = events.last().and_then(|e| e.old_generation) {
+                    evidence.push_str(&format!(
+                        " The last one left {} in an old generation of {}.",
+                        size(old.after_kb),
+                        size(old.capacity_kb)
+                    ));
+                }
+                "Start with a larger heap: raise -Xms, up to the value of -Xmx. If full GCs still \
+                 pile up then, the heap is too small for what the application keeps in memory: \
+                 raise -Xmx, or look for a leak in a heap dump."
+            } else {
+                "The heap is too small for what the application keeps in memory. Raise -Xmx, or \
+                 look for a leak in a heap dump."
+            },
         )
     } else if cost.level == Level::Often {
         (
@@ -524,7 +575,8 @@ const PILE_UP: usize = 5;
 
 /// The largest share of time that `PILE_UP` full GCs of one run in a row took, in percent, if the
 /// application hardly ran between them. The share of the whole run time hides this when a leak
-/// fills the heap after days.
+/// fills the heap after days. A heap that the JVM grew over them until it had room again got what
+/// they came for, so that is no pile-up.
 fn worst_pile_up(events: &[&Event]) -> Option<f64> {
     const MIN_PCT: f64 = 75.0;
     /// Timestamps are rounded to milliseconds.
@@ -533,11 +585,22 @@ fn worst_pile_up(events: &[&Event]) -> Option<f64> {
         let (first, last) = (row.first()?, row.last()?);
         let paused_s = total_ms(row) / 1000.0;
         let elapsed_s = last.time? - first.time? + first.duration_ms / 1000.0 + ROUNDING_S;
-        (first.run == last.run).then_some((100.0 * paused_s / elapsed_s).min(100.0))
+        let size = |e: &Event| e.heap.and_then(|heap| heap.total_kb);
+        let grew = size(first).zip(size(last)).is_some_and(|(a, b)| a < b);
+        let has_room =
+            Reason::of(last) == Reason::Heap && grew && !last.heap.is_some_and(has_little_room);
+        (first.run == last.run && !has_room).then_some((100.0 * paused_s / elapsed_s).min(100.0))
     });
     shares
         .filter(|&share| share > MIN_PCT)
         .max_by(f64::total_cmp)
+}
+
+/// Whether a collection left the heap over 80% full of the size that it has now.
+fn has_little_room(heap: Heap) -> bool {
+    let after = u128::from(heap.after_kb) * 100;
+    heap.total_kb
+        .is_some_and(|kb| after > u128::from(kb) * NEARLY_FULL_PCT as u128)
 }
 
 /// `Cause: A.` or `Causes: A (30), B (4).`, most frequent first.
@@ -764,7 +827,7 @@ fn humongous_allocations(log: &Log) -> Option<Finding> {
     })
 }
 
-fn throughput(log: &Log, s: &Summary) -> Option<Finding> {
+fn throughput(log: &Log, s: &Summary, is_nearly_full: bool) -> Option<Finding> {
     // Exactly 95% can come out slightly lower.
     let throughput = s
         .throughput_pct
@@ -778,11 +841,11 @@ fn throughput(log: &Log, s: &Summary) -> Option<Finding> {
             millis(paused_ms),
             span(s.wall_s?)
         ),
-        advice: throughput_advice(log),
+        advice: throughput_advice(log, is_nearly_full),
     })
 }
 
-fn throughput_advice(log: &Log) -> String {
+fn throughput_advice(log: &Log, is_nearly_full: bool) -> String {
     let main = main_reason(log);
     let (cause, full_gcs, otherwise) = match main {
         MainReason::Humongous => {
@@ -790,7 +853,8 @@ fn throughput_advice(log: &Log) -> String {
                     -XX:G1HeapRegionSize, or allocate them in smaller pieces."
                 .to_string();
         }
-        MainReason::Other(Reason::Heap) if are_most_heaps_small(log) => {
+        // A heap that live data nearly fills needs more than a larger start.
+        MainReason::Other(Reason::Heap) if !is_nearly_full && are_most_heaps_small(log) => {
             return "Most of these pauses came while the heap could still grow. Raise -Xms, up to \
                     the value of -Xmx."
                 .to_string();
