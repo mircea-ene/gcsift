@@ -3,8 +3,8 @@ use std::fmt::Write;
 
 use super::chart::{self, Timeline};
 use super::content::{
-    CAUSE_COLUMNS, CAUSES_TITLE, WARNINGS_TITLE, cause_row, has_causes, longest_rows,
-    longest_title, severity_label, summary, verdict,
+    CAUSE_COLUMNS, CAUSES_TITLE, WARNINGS_TITLE, cause_row, has_causes, is_unprintable,
+    longest_rows, longest_title, severity_label, summary, verdict,
 };
 use crate::findings::Finding;
 use crate::model::Log;
@@ -138,8 +138,7 @@ pub(super) fn prose(text: &str) -> String {
 }
 
 /// Text from anywhere, safe between tags and in quoted attributes. Cuts off what does not fit in
-/// about `max` bytes. Replaces control characters, and those that change the direction of the
-/// text around them.
+/// about `max` bytes. Replaces what is not printable.
 pub(super) fn escape_short(text: &str, max: usize) -> String {
     let mut out = String::new();
     for c in text.chars() {
@@ -154,10 +153,7 @@ pub(super) fn escape_short(text: &str, max: usize) -> String {
             '"' => out.push_str("&quot;"),
             '\'' => out.push_str("&#39;"),
             c if c.is_whitespace() => out.push(' '),
-            '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' => {
-                out.push('\u{fffd}');
-            }
-            c if c.is_control() => out.push('\u{fffd}'),
+            c if is_unprintable(c) => out.push('\u{fffd}'),
             c => out.push(c),
         }
     }

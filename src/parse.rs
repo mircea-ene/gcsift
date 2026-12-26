@@ -1111,9 +1111,13 @@ impl Reader {
                 && id > 0
             {
                 headless.push(|| {
+                    let or = match self.files {
+                        0 | 1 => "",
+                        _ => ", or the files are out of order",
+                    };
                     format!(
                         "Run {number} begins at GC({id}) without its startup lines. \
-                         Earlier collections are missing, or the files are out of order."
+                         Earlier collections are missing{or}."
                     )
                 });
             }

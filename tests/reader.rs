@@ -601,7 +601,7 @@ fn restart_with_wall_time_only() {
         log.warnings,
         [(1, 7), (2, 1)].map(|(run, id)| format!(
             "Run {run} begins at GC({id}) without its startup lines. \
-             Earlier collections are missing, or the files are out of order."
+             Earlier collections are missing."
         ))
     );
 }
@@ -710,17 +710,20 @@ fn lines_before_a_banner_belong_to_its_run() {
 /// A JVM's log from `start` to `end`, in seconds of one day, with a pause each minute. `clocks` is
 /// `wall`, `uptime` or `both`.
 fn jvm_log(clocks: &str, startup: &[&str], start: u32, end: u32) -> String {
-    let line = |at: u32, msg: &str| {
+    let line_at = |at: u32, ms: usize, msg: &str| {
         let (h, m, s) = (at / 3600, at / 60 % 60, at % 60);
-        let wall = format!("[2023-12-06T{h:02}:{m:02}:{s:02}.000+0000]");
-        let uptime = format!("[{}.005s]", at - start);
+        let wall = format!("[2023-12-06T{h:02}:{m:02}:{s:02}.{ms:03}+0000]");
+        let uptime = format!("[{}.{:03}s]", at - start, ms + 5);
         match clocks {
             "wall" => wall + msg + "\n",
             "uptime" => uptime + msg + "\n",
             _ => wall + &uptime + msg + "\n",
         }
     };
-    let mut text: String = startup.iter().map(|msg| line(start, msg)).collect();
+    let line = |at, msg: &str| line_at(at, 0, msg);
+    // A few milliseconds apart, as the JVM logs them.
+    let startup = (0..).step_by(3).zip(startup);
+    let mut text: String = startup.map(|(ms, msg)| line_at(start, ms, msg)).collect();
     for (id, at) in (start + 60..end).step_by(60).enumerate() {
         text += &line(at, &format!("[gc] GC({id}) {YOUNG}"));
     }
@@ -764,7 +767,9 @@ fn joined_logs_add_up_or_warn() {
                     let two = parse_texts(&[("x.log", x), ("y.log", y)]);
                     for (files, joined) in [(1, one), (2, two)] {
                         let wall = joined.wall_s.unwrap();
-                        let adds_up = joined.runs == 2 && (wall - sum).abs() < 1e-3;
+                        // Startup lines at the end of the other JVM can be of either.
+                        let tolerance = if how == "adjacent" { 0.01 } else { 1e-3 };
+                        let adds_up = joined.runs == 2 && (wall - sum).abs() < tolerance;
                         if !adds_up && joined.warnings.is_empty() {
                             wrong.push(format!(
                                 "{clocks}, JDK {jdk}, {how}, {order}, {files} files: {wall}, not {sum}"
@@ -925,6 +930,25 @@ fn jdk8_without_timestamps_is_named() {
 }
 
 // Hostile input
+
+#[test]
+fn the_largest_numbers_do_not_overflow() {
+    let max = u64::MAX;
+    let file = |at: u64, id| format!("[{at}.0s][gc] GC({id}) {YOUNG}\n");
+    let last = format!("gc.log.{max}");
+    let next_to_last = format!("gc.log.{}", max - 1);
+    for names in [
+        ["gc.log.0", "gc.log"],
+        [&last, "gc.log"],
+        [&next_to_last, "gc.log"],
+    ] {
+        // The current file first, so that another one follows it.
+        for (first, second) in [(max, max), (max, 0), (0, max), (max - 1, max)] {
+            let got = parse_texts(&[(names[0], &file(5, first)), (names[1], &file(1, second))]);
+            assert_eq!(got.events.len(), 2);
+        }
+    }
+}
 
 /// Fails if reading 8 times as much takes about 64 times as long.
 #[track_caller]
@@ -1562,4 +1586,16 @@ fn wall_time_and_uptime_together_tell_two_jvms_with_the_same_ids_apart() {
     let got = log(&format!("{BANNER}{text}"));
     assert!(got.times_unclear && !got.mixed);
     assert_eq!(got.wall_s, None);
+}
+
+#[test]
+fn only_so_many_pauses_wait_for_their_end() {
+    let start = |id| format!("[1.000s][gc,start] GC({id}) Pause Young (Normal)\n");
+    let end = "[1.001s][gc] GC(0) Pause Young (Normal) 9M->3M(64M) 1.0ms\n";
+    for (starts, without_end) in [(17, 16), (18, 18)] {
+        let starts: String = (0..starts).map(start).collect();
+        let got = log(&format!("[0.001s][gc] Using G1\n{starts}{end}"));
+        let count: u64 = got.unfinished.iter().map(|u| u.count).sum();
+        assert_eq!(count, without_end);
+    }
 }

@@ -373,12 +373,13 @@ fn pause_stats(mut durations: Vec<f64>) -> Option<PauseStats> {
 /// Shrinking counts as nothing. `None` if no run has two events with a heap.
 fn allocated_kb(events: &[Event]) -> Option<u64> {
     let mut previous: Option<(u32, u64)> = None;
-    let mut allocated = None;
+    let mut allocated: Option<u64> = None;
     for (run, heap) in events.iter().filter_map(|e| Some((e.run, e.heap?))) {
         if let Some((previous_run, after_kb)) = previous
             && previous_run == run
         {
-            *allocated.get_or_insert(0) += heap.before_kb.saturating_sub(after_kb);
+            let grown = heap.before_kb.saturating_sub(after_kb);
+            allocated = Some(allocated.unwrap_or(0).saturating_add(grown));
         }
         previous = Some((run, heap.after_kb));
     }

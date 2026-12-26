@@ -1,5 +1,6 @@
 use serde::Serialize;
 
+use super::content::is_unprintable;
 use crate::findings::Finding;
 use crate::stats::Summary;
 
@@ -22,5 +23,18 @@ pub fn json(s: &Summary, f: &[Finding]) -> String {
     let mut json = serde_json::to_string_pretty(&report)
         .expect("only a map with keys other than strings can fail");
     json.push('\n');
-    json
+    // Only strings can have these, apart from the line breaks between fields.
+    let is_unsafe = |c: char| is_unprintable(c) && c != '\n';
+    if !json.contains(is_unsafe) {
+        return json;
+    }
+    let mut safe = String::with_capacity(json.len());
+    for c in json.chars() {
+        if is_unsafe(c) {
+            safe.push_str(&format!("\\u{:04x}", u32::from(c)));
+        } else {
+            safe.push(c);
+        }
+    }
+    safe
 }

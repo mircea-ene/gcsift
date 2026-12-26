@@ -167,7 +167,7 @@ fn order_by_uptime(excerpts: &[Excerpt], numbers: Option<&[u64]>) -> (Vec<usize>
     // A restarted JVM that does the same work fills files alike. Then the numbers decide.
     let is_next = |chain: &Chain, file: &Excerpt| {
         let last = chain.files.last();
-        numbers.is_some_and(|n| last.is_some_and(|&at| n[at] + 1 == n[file.at]))
+        numbers.is_some_and(|n| last.is_some_and(|&at| n[at].checked_add(1) == Some(n[file.at])))
     };
     let mut sorted: Vec<(&Excerpt, Span)> = excerpts
         .iter()
@@ -331,7 +331,7 @@ impl Excerpt {
     fn ids_go_on_from(&self, newest: Option<u64>) -> Option<bool> {
         let newest = newest.filter(|_| !self.first_ids.is_empty())?;
         let ids = &mut self.first_ids.iter();
-        Some(ids.any(|&id| id == newest || id == newest + 1))
+        Some(ids.any(|&id| id == newest || Some(id) == newest.checked_add(1)))
     }
 
     /// Notes times and ids of the lines that are surely the JVM's: of all, or of enough at the

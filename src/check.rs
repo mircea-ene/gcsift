@@ -323,6 +323,14 @@ mod tests {
     }
 
     #[test]
+    fn a_line_that_may_be_about_gc_is_no_log_without_gc() {
+        let text = "[0.000s][info][gc] Using G1\n";
+        let mut s = summarize(&parse(text.as_bytes()).unwrap());
+        s.unrecognized = 1;
+        assert_eq!(passes(&check(&s, &ALL)), [false; 4]);
+    }
+
+    #[test]
     fn throughput_without_a_time_to_measure_fails() {
         let limits = Limits {
             min_throughput_pct: Some(0.0),

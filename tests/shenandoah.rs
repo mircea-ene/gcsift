@@ -1884,3 +1884,21 @@ fn shenandoah_fixtures_match_independent_count() {
 fn close(actual: f64, expected: f64) {
     assert!((actual - expected).abs() < 1e-6, "{actual} != {expected}");
 }
+
+#[test]
+fn a_reminder_does_not_replace_the_reason_for_a_gc() {
+    let full = caused(
+        3,
+        1.0,
+        "GC request (System.gc())",
+        "Pause Full 60M->6M(64M) 1.0ms",
+    );
+    let pending = "[1.000s][info][gc] Trigger (Young): GC start is already pending\n";
+    let (trigger, rest) = full.split_once('\n').unwrap();
+    let with_it = format!("{trigger}\n{pending}{rest}");
+    assert_eq!(shenandoah(&with_it).events, shenandoah(&full).events);
+    assert_eq!(
+        shenandoah(&full).events[0].cause.as_deref(),
+        Some("System.gc()")
+    );
+}

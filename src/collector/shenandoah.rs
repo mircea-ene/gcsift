@@ -521,6 +521,10 @@ impl CollectorParser for ShenandoahParser {
         let Some(id) = l.gc_id else {
             self.failures.line(l.msg);
             if let Some(trigger) = split_trigger(l.msg) {
+                // This one says nothing about why.
+                if trigger == "GC start is already pending" {
+                    return;
+                }
                 self.trigger = (trigger != NAMELESS).then(|| Cause::of(trigger));
             } else {
                 self.pacing.row(l.msg, self.is_whole, out);

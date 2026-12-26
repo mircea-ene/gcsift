@@ -32,11 +32,20 @@ pub(super) fn severity_label(severity: Severity) -> &'static str {
     }
 }
 
-/// Text from a log or a file name, safe to print: without control characters, which could
-/// change what a terminal shows.
+/// Whether a character can change what is shown of the text around it: control characters, and
+/// those that change the direction of text.
+pub(super) fn is_unprintable(c: char) -> bool {
+    let turns_text = matches!(
+        c,
+        '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+    );
+    turns_text || c.is_control()
+}
+
+/// Text from a log or a file name, safe to print.
 pub fn printable(text: &str) -> Cow<'_, str> {
-    if text.contains(char::is_control) {
-        text.replace(char::is_control, "\u{fffd}").into()
+    if text.contains(is_unprintable) {
+        text.replace(is_unprintable, "\u{fffd}").into()
     } else {
         text.into()
     }

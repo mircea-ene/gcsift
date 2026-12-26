@@ -328,21 +328,21 @@ fn control_characters_from_the_input_do_not_reach_the_terminal() {
 [1.0s][gc] GC(0) Pause Full (Evil\u{8}\u{0}\u{9d}cause) 60M->6M(64M) 1.0ms
 ";
     let mut log = parse(log.as_bytes()).unwrap();
-    log.warnings = vec!["a\nb\u{1b}[31m.log is cut off.".to_string()];
+    // The last two reverse the text after them.
+    log.warnings = vec!["a\nb\u{1b}[31m.log is cut off.\u{202e}\u{2067}".to_string()];
     let s = summarize(&log);
     let found = find(&log, &s);
     let text = report::text(&s, &found);
-    let bad: Vec<char> = text
-        .chars()
-        .filter(|c| c.is_control() && *c != '\n')
-        .collect();
-    assert_eq!(bad, [], "{text}");
+    let json = report::json(&s, &found);
+    for output in [&text, &json] {
+        let is_bad = |c: &char| c.is_control() && *c != '\n' || "\u{202e}\u{2067}".contains(*c);
+        let bad: Vec<char> = output.chars().filter(is_bad).collect();
+        assert_eq!(bad, [], "{output}");
+    }
     assert!(
         text.contains("Evil") && text.contains("[31m.log is cut off."),
         "{text}"
     );
-    let json = report::json(&s, &found);
-    assert!(!json.contains('\u{1b}'), "{json}");
     let parsed: Value = serde_json::from_str(&json).unwrap();
     assert_eq!(parsed["summary"]["warnings"][0], log.warnings[0].as_str());
 }
@@ -409,4 +409,15 @@ fn text_fits_in_100_columns() {
             assert_eq!(line, line.trim_end());
         }
     }
+}
+
+#[test]
+fn absurd_heap_sizes_do_not_overflow() {
+    let gc = |i| {
+        let max = u64::MAX;
+        format!("[{i}.0s][gc] GC({i}) Pause Full (System.gc()) {max}K->0K({max}K) 1.0ms\n")
+    };
+    let log = "[0.0s][gc] Using G1\n".to_string() + &(1..5).map(gc).collect::<String>();
+    let rate = &json_of(&log)["summary"]["alloc_mb_per_s"];
+    assert!(rate.as_f64().unwrap() > 1e15, "{rate}");
 }
