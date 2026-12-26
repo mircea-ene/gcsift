@@ -14,7 +14,8 @@ use gcsift::stats::{Summary, summarize};
 /// Says what is wrong in a JVM garbage collection log, and what to try.
 ///
 /// A replacement for GCViewer on the command line. Reads the unified logs of JDK 9 and later.
-/// Supports G1, Parallel, Serial and ZGC. Does not support JDK 8 logs.
+/// Supports all collectors of the JDK that free memory: G1, Parallel, Serial, ZGC and Shenandoah.
+/// Does not support CMS, which JDK 14 removed, or JDK 8 logs.
 #[derive(Parser)]
 #[command(version, verbatim_doc_comment)]
 struct Cli {
@@ -31,12 +32,13 @@ enum Command {
 
 /// Explain a log: problems, what to try, and pause statistics
 ///
-/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial or ZGC. Does not support
-/// JDK 8 logs. To get all figures, log with
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial, ZGC or Shenandoah. Does
+/// not support JDK 8 logs. To get all figures, log with
 ///
 ///   -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
 ///
-/// A log of ZGC with only -Xlog:gc has no pauses and no allocation rate, but it has stalls.
+/// A log of ZGC with only -Xlog:gc has no pauses and no allocation rate, but it has stalls. One of
+/// Shenandoah has the pauses, but no pacing, and an allocation rate only in passive mode.
 #[derive(Args)]
 #[command(verbatim_doc_comment)]
 struct ReportArgs {
@@ -62,12 +64,18 @@ struct ReportArgs {
 /// with NOTE tells of stalls and does not change the exit code. ZGC has no full GCs, so
 /// --max-full-gcs always passes for it, unless a part of the log cannot be read.
 ///
-/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial or ZGC. Does not support
-/// JDK 8 logs. To get all figures, log with
+/// Shenandoah slows down threads that allocate (pacing). A log has only the sum over all threads,
+/// which is not in the pauses or the throughput. A line that begins with NOTE tells of it if it is
+/// large. No limit covers it, and --max-stall fails, because the log does not have single waits.
+/// Its degenerated GCs count as pauses, and as full GCs only if they became one.
+///
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial, ZGC or Shenandoah. Does
+/// not support JDK 8 logs. To get all figures, log with
 ///
 ///   -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
 ///
-/// A log of ZGC with only -Xlog:gc has no pauses and no allocation rate, but it has stalls.
+/// A log of ZGC with only -Xlog:gc has no pauses and no allocation rate, but it has stalls. One of
+/// Shenandoah has the pauses, but no pacing, and an allocation rate only in passive mode.
 #[derive(Args)]
 #[command(verbatim_doc_comment)]
 #[command(group(ArgGroup::new("limits").required(true).multiple(true)))]
@@ -96,15 +104,15 @@ struct CheckArgs {
 /// Compare two logs, such as before and after a tuning change
 ///
 /// Prints pause, throughput, full GC and allocation figures of both logs and how they changed, for
-/// ZGC also those of stalls. Lengths that differ by less than 0.1 ms, pause or stall times that
-/// differ by less than 6 ms per minute, and throughput that differs by less than 0.01 percentage
-/// points do not count as worse. The first allocation stalls always do, because they mean that ZGC
-/// found no room.
+/// ZGC also those of stalls, and for Shenandoah pacing, which is never judged. Lengths that differ
+/// by less than 0.1 ms, pause or stall times that differ by less than 6 ms per minute, and
+/// throughput that differs by less than 0.01 percentage points do not count as worse. The first
+/// allocation stalls always do, because they mean that ZGC found no room.
 /// Exit code 0: compared. 1: --fail-above is given and something is worse or cannot be compared.
 /// 2: the command or a log cannot be read.
 ///
-/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial or ZGC. Does not support
-/// JDK 8 logs. A log of ZGC with only -Xlog:gc has no pauses and no allocation rate.
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial, ZGC or Shenandoah. Does
+/// not support JDK 8 logs. A log of ZGC with only -Xlog:gc has no pauses and no allocation rate.
 #[derive(Args)]
 #[command(verbatim_doc_comment)]
 struct CompareArgs {

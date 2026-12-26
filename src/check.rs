@@ -2,14 +2,15 @@
 
 use std::borrow::Cow;
 
-use crate::collector::{can_stall, has_full_gcs};
+use crate::collector::{can_stall, has_full_gcs, hides_stalls};
 use crate::report::NEEDS_UPTIME;
 use crate::stats::Summary;
-use crate::units::{count, millis, percent_down};
+use crate::units::{count, millis, percent_down, share_of_run_time};
 
 const MAX_PAUSE: &str = "max pause";
 const P99_PAUSE: &str = "P99 pause";
 const LONGEST_STALL: &str = "longest stall";
+const PACING: &str = "pacing";
 const OUT_OF_MEMORY: &str = "out of memory";
 const FULL_GCS: &str = "full GCs";
 const THROUGHPUT: &str = "throughput";
@@ -17,6 +18,7 @@ const THROUGHPUT: &str = "throughput";
 const NO_GC: &str = "no GC in this log";
 const NO_PAUSES: &str = "the log has no pause data, -Xlog:gc* adds it";
 const NO_STALLS: &str = "the log does not show stalls, -Xlog:gc* adds them";
+const HIDDEN_STALLS: &str = "this collector does not log how long single threads wait";
 const NO_STALL_LIMIT: &str = "not checked without --max-stall, --max-pause or --p99";
 const TOO_SHORT: &str = "the log covers too little time to measure it";
 
@@ -44,7 +46,7 @@ pub struct Verdict {
 
 /// One verdict for each limit that is set. A limit fails if pauses or stalls are known to be
 /// missing. An application that ran out of memory fails whatever the limits are, and stalls that no
-/// limit was set for get a note.
+/// limit was set for get a note. So does pacing that takes much time, for which there is no limit.
 pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     // Nothing to judge is only good news if there is no sign of GC.
     let no_gc = !s.may_have_gc && s.unrecognized == 0;
@@ -72,19 +74,23 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     // Exactly the limit can come out slightly lower.
     let at_least: fn(f64, f64) -> bool = |actual, limit| actual >= limit - 1e-9;
     let longest_stall_ms = match s.stall_times {
-        None if can_stall(s.collector) => None,
+        None if can_stall(s.collector) || hides_stalls(s.collector) => None,
         stalls => Some(stalls.map_or(0.0, |stalls| stalls.max_ms())),
     };
     let stall = |limit| {
         let mut verdict = verdict(LONGEST_STALL, limit, longest_stall_ms, at_most);
         if longest_stall_ms.is_none() && missing.is_none() && !no_gc {
-            verdict.reason = Some(Cow::from(NO_STALLS));
+            verdict.reason = Some(Cow::from(if hides_stalls(s.collector) {
+                HIDDEN_STALLS
+            } else {
+                NO_STALLS
+            }));
         }
         verdict
     };
     // A thread that waits for 10 s is as bad as a pause of 10 s for whoever waits for the thread.
     let stall_limit = l.max_stall_ms.or(l.max_pause_ms).or(l.p99_ms);
-    let has_nothing_to_say = no_gc || longest_stall_ms == Some(0.0);
+    let has_nothing_to_say = no_gc || longest_stall_ms == Some(0.0) || hides_stalls(s.collector);
     let stall = match stall_limit {
         Some(limit) => (l.max_stall_ms.is_some() || !has_nothing_to_say).then(|| stall(limit)),
         None => (!has_nothing_to_say).then(|| Verdict {
@@ -105,6 +111,21 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
         pass: false,
         reason: None,
     });
+    let pacing = s.notable_pacing_ms().map(|ms| {
+        let share = s.pacing_share_pct();
+        let share = share.map_or_else(String::new, |share| {
+            format!(" ({})", share_of_run_time(share))
+        });
+        Verdict {
+            name: PACING,
+            limit: None,
+            actual: Some(ms),
+            pass: true,
+            reason: Some(Cow::from(format!(
+                "added up over all threads{share}, not in the pauses or the throughput"
+            ))),
+        }
+    });
     let pauses = s.pauses.as_ref();
     // Full GCs are pauses, unless the collector has none at all.
     let shows_full_gcs = pauses.is_some() || !has_full_gcs(s.collector);
@@ -120,6 +141,7 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
             .map(|limit| verdict(FULL_GCS, limit as f64, full_gcs, at_most)),
         l.min_throughput_pct
             .map(|limit| verdict(THROUGHPUT, limit, s.throughput_pct, at_least)),
+        pacing,
     ]
     .into_iter()
     .flatten()

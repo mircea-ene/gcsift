@@ -1,7 +1,7 @@
 //! What changed between two logs, such as before and after a tuning change.
 
 use crate::check::why_unavailable;
-use crate::collector::can_stall;
+use crate::collector::{can_stall, hides_stalls};
 use crate::model::Stalls;
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down};
@@ -135,8 +135,15 @@ const OUT_OF_MEMORY: Metric =
         Some(s.out_of_memory as f64)
     });
 
+/// Only if one of the logs has it. Not judged: it adds up all threads, and most of it can be waits
+/// that nobody notices.
+const PACING: Metric = other_metric("pacing per minute", Unit::Millis, Better::Neither, |s| {
+    Some(s.pacing_ms? * 60.0 / measured_s(s)?)
+});
+
 fn stalls(s: &Summary) -> Option<Stalls> {
-    let none = (!can_stall(s.collector)).then(Stalls::default);
+    let has_none = !can_stall(s.collector) && !hides_stalls(s.collector);
+    let none = has_none.then(Stalls::default);
     s.stall_times.or(none)
 }
 
@@ -183,11 +190,13 @@ pub struct Delta {
 pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
     let have_stalls = can_stall(a.collector) || can_stall(b.collector);
     let stall_metrics = STALL_METRICS.iter().filter(|_| have_stalls);
+    let have_pacing = a.pacing_ms.is_some() || b.pacing_ms.is_some();
     let ran_out = a.out_of_memory > 0 || b.out_of_memory > 0;
     METRICS
         .iter()
         .chain(stall_metrics)
         .chain(ran_out.then_some(&OUT_OF_MEMORY))
+        .chain(have_pacing.then_some(&PACING))
         .map(|metric| {
             let has_no_rate = [a, b].into_iter().all(|s| measured_s(s).is_none());
             let metric = if metric.kind.unit == Unit::PerHour && has_no_rate {

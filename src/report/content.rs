@@ -5,9 +5,9 @@ use std::borrow::Cow;
 use crate::collector;
 use crate::findings::{Finding, Severity};
 use crate::line::format_utc;
-use crate::model::{Clock, Event, StallTimes, Stalls};
+use crate::model::{Clock, Collector, Event, StallTimes, Stalls};
 use crate::stats::{MIN_CYCLES, NO_CAUSE, NoAllocation, PauseStats, Summary};
-use crate::units::{count, millis, percent_down, size, span};
+use crate::units::{count, millis, percent_down, share_of_run_time, size, span};
 
 pub(crate) const NEEDS_UPTIME: &str =
     "add the uptime decorator: -Xlog:gc*:file=gc.log:time,uptime,level,tags";
@@ -17,6 +17,7 @@ pub(super) const NEEDS_PAUSES: &str = "no pauses in this log, -Xlog:gc* logs all
 
 const NEEDS_STALLS: &str = "-Xlog:gc* logs them";
 const NEEDS_TABLES: &str = "needs the heap tables that -Xlog:gc* logs, of all collections";
+const NEEDS_GARBAGE: &str = "needs what -Xlog:gc* logs about each collection";
 
 pub(super) const WARNINGS_TITLE: &str = "About the input (numbers may be affected)";
 pub(super) const CAUSES_TITLE: &str = "Pauses by cause (times in ms)";
@@ -60,6 +61,8 @@ pub(super) fn verdict(s: &Summary, f: &[Finding]) -> String {
         "gcsift cannot tell whether GC is a problem. "
     } else if s.pauses.is_none() {
         "No GC pauses in this log, so gcsift cannot tell whether GC is a problem. "
+    } else if s.notable_pacing_ms().is_some() {
+        "Pacing slowed down threads, otherwise no GC problems found. "
     } else {
         "No GC problems found. "
     };
@@ -69,6 +72,9 @@ pub(super) fn verdict(s: &Summary, f: &[Finding]) -> String {
     }
     if let Some(stalls) = s.stall_times.filter(|stalls| stalls.count() > 0) {
         verdict.push_str(&format!("Longest stall {}. ", millis(stalls.max_ms())));
+    }
+    if let Some(ms) = s.notable_pacing_ms() {
+        verdict.push_str(&format!("Pacing {} over all threads. ", millis(ms)));
     }
     if s.pauses.is_none() && !s.cycles.is_empty() {
         verdict.push_str("This log has no pauses, -Xlog:gc* adds them.");
@@ -102,6 +108,9 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         Some(_) => "needs two collections with heap sizes in one JVM run",
     };
     let no_allocation = match s.no_allocation.filter(|_| s.throughput_pct.is_some()) {
+        Some(NoAllocation::NoTables) if s.collector == Collector::Shenandoah => {
+            NEEDS_GARBAGE.to_string()
+        }
         Some(NoAllocation::NoTables) => NEEDS_TABLES.to_string(),
         Some(NoAllocation::FewCycles(number)) => format!(
             "only {}, at least {MIN_CYCLES} are needed",
@@ -113,7 +122,8 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         None => no_rate.to_string(),
     };
     let can_stall = collector::can_stall(s.collector);
-    // The tables of ZGC are in whole MB, and count what it takes from the heap for threads.
+    // The tables of ZGC are in whole MB. It and Shenandoah count what they take from the heap for
+    // threads.
     let about = if collector::hides_allocation(s.collector) {
         "about "
     } else {
@@ -121,6 +131,8 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
     };
     let not_counted = if can_stall {
         ", stalls not counted"
+    } else if s.pacing_ms.is_some_and(|ms| ms > 0.0) {
+        ", pacing not counted"
     } else {
         ""
     };
@@ -194,10 +206,30 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         rows.push(("Allocation stalls", stalls(|s| s.allocation)));
         rows.push(("Relocation stalls", stalls(|s| s.relocation)));
     }
+    if let Some(ms) = s.pacing_ms {
+        let share = s.pacing_share_pct();
+        let share = share.map_or_else(String::new, |share| {
+            format!(", {}", share_of_run_time(share))
+        });
+        rows.push((
+            "Pacing",
+            if ms > 0.0 {
+                format!(
+                    "at least {}{share}, added up over all threads that had to wait",
+                    millis(ms)
+                )
+            } else {
+                "none".to_string()
+            },
+        ));
+    }
     if !s.cycles.is_empty() {
         rows.push(("Collections", cycles(&s.cycles)));
     }
     if let Some(p) = &s.pauses {
+        if let Some(number) = s.degenerated_gcs {
+            rows.push(("Degenerated GCs", number.to_string()));
+        }
         rows.push(("Full GCs", s.full_gcs.to_string()));
         rows.push((
             "Pause length",

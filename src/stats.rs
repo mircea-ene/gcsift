@@ -54,6 +54,9 @@ pub struct Summary {
     #[serde(skip)]
     pub cut_off: bool,
     pub full_gcs: usize,
+    /// Only for Shenandoah.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub degenerated_gcs: Option<usize>,
     /// Pauses by cause, by total time, largest first.
     #[serde(serialize_with = "causes_as_objects")]
     pub by_cause: Vec<(String, PauseStats)>,
@@ -67,11 +70,15 @@ pub struct Summary {
     pub safepoint_total_ms: Option<f64>,
     pub max_time_to_safepoint_ms: Option<f64>,
     /// How often single threads had to wait. Not in the pauses or the throughput. `None` if the log
-    /// would not show it, and 0 for collectors that cannot stall threads.
+    /// would not show it, as that of Shenandoah, and 0 for collectors that cannot stall threads.
     pub stalls: Option<u64>,
     /// `None` also for collectors that cannot stall threads.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stall_times: Option<Stalls>,
+    /// How long threads were slowed down, added up over all of them, at least. Not in the pauses or
+    /// the throughput. `None` if the log does not have it.
+    #[serde(rename = "pacing_total_ms", skip_serializing_if = "Option::is_none")]
+    pub pacing_ms: Option<f64>,
     /// Collections that ran beside the application, by cause, most frequent first.
     #[serde(
         rename = "collections_by_cause",
@@ -116,6 +123,24 @@ impl Summary {
         }
     }
 
+    /// The time in which threads were slowed down, as a share of the run time. The first is a sum
+    /// over all threads, so this can be over 100%.
+    pub(crate) fn pacing_share_pct(&self) -> Option<f64> {
+        let run_time_s = self.wall_s.filter(|_| self.throughput_pct.is_some())?;
+        Some(self.pacing_ms? / 10.0 / run_time_s)
+    }
+
+    /// The time in which threads were slowed down, if it is enough to speak of.
+    pub(crate) fn notable_pacing_ms(&self) -> Option<f64> {
+        const LEAST_PCT: f64 = 5.0;
+        /// If there is no run time to compare with.
+        const LEAST_MS: f64 = 1000.0;
+        self.pacing_ms.filter(|&ms| {
+            self.pacing_share_pct()
+                .map_or(ms >= LEAST_MS, |share| share >= LEAST_PCT)
+        })
+    }
+
     /// Why pauses or stalls are missing from the numbers, if some are known to be.
     pub fn missing_pauses(&self) -> Option<String> {
         if let Some(last) = self.unfinished.last() {
@@ -147,14 +172,17 @@ pub fn summarize(log: &Log) -> Summary {
     let mut durations = Vec::new();
     let mut causes: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut longest: Vec<&Event> = Vec::with_capacity(LONGEST + 1);
-    let mut full_gcs = 0;
+    let (mut full_gcs, mut degenerated_gcs) = (0, 0);
     let mut cycles: HashMap<&str, usize> = HashMap::new();
     for event in log
         .events
         .iter()
         .filter(|e| !e.is_pause() && e.heap.is_some())
     {
-        let cause = event.cause.as_deref().unwrap_or(NO_CAUSE);
+        // Shenandoah frees memory twice in a cycle, and only the first of these has the cause.
+        let Some(cause) = event.cause.as_deref() else {
+            continue;
+        };
         *cycles.entry(cause).or_default() += 1;
     }
     let mut cycles: Vec<(String, usize)> = cycles
@@ -167,6 +195,7 @@ pub fn summarize(log: &Log) -> Summary {
         durations.push(event.duration_ms);
         causes.entry(cause).or_default().push(event.duration_ms);
         full_gcs += usize::from(event.kind == Kind::Full);
+        degenerated_gcs += usize::from(event.kind == Kind::Degenerated);
         // After any of the same length, so that ties stay in log order.
         let at = longest.partition_point(|e| e.duration_ms >= event.duration_ms);
         if at < LONGEST {
@@ -211,6 +240,7 @@ pub fn summarize(log: &Log) -> Summary {
         times_unclear: log.times_unclear,
         cut_off: log.cut_off,
         full_gcs,
+        degenerated_gcs: (log.collector == Collector::Shenandoah).then_some(degenerated_gcs),
         by_cause,
         longest: longest.into_iter().cloned().collect(),
         alloc_mb_per_s,
@@ -218,8 +248,13 @@ pub fn summarize(log: &Log) -> Summary {
         safepoint_total_ms: safepoints.map(|all| all.iter().map(|s| s.total_ms).sum()),
         max_time_to_safepoint_ms: safepoints
             .map(|all| all.iter().map(|s| s.reaching_ms).fold(0.0, f64::max)),
-        stalls: stalls.map_or(Some(0), |stalls| Some(stalls?.count())),
+        stalls: if collector::hides_stalls(log.collector) {
+            None
+        } else {
+            stalls.map_or(Some(0), |stalls| Some(stalls?.count()))
+        },
         stall_times: stalls.flatten(),
+        pacing_ms: log.pacing_ms,
         cycles,
         unread_stalls: log.stalls.unread,
         out_of_memory: log.stalls.out_of_memory,
@@ -317,15 +352,18 @@ fn allocated_in_cycles_kb(events: &[Event]) -> Result<u64, NoAllocation> {
     let mut before_first_kb = 0_u64;
     for events in events.chunk_by(|a, b| a.run == b.run) {
         let mut least_id = None;
-        for cycle in events.iter().filter(|e| !e.is_pause()) {
+        let mut last_id = None;
+        for cycle in events.iter().filter(|e| e.heap.is_some()) {
+            // Shenandoah can log the heap several times in a cycle.
+            let is_next = last_id.replace(cycle.gc_id) != Some(cycle.gc_id);
             match (cycle.allocated_kb, least_id) {
                 (Some(kb), known) => {
-                    if let (Some(0), Some(heap)) = (cycle.gc_id, cycle.heap) {
+                    if let (Some(0), Some(heap), true) = (cycle.gc_id, cycle.heap, is_next) {
                         before_first_kb = before_first_kb.saturating_add(heap.before_kb);
                     }
                     allocated = allocated.saturating_add(kb);
-                    number += 1;
-                    has_two |= known.is_some();
+                    number += usize::from(is_next);
+                    has_two |= is_next && known.is_some();
                     least_id = known.or(Some(cycle.gc_id)).min(Some(cycle.gc_id));
                 }
                 (None, Some(least_id)) if cycle.gc_id > least_id => {
@@ -334,7 +372,7 @@ fn allocated_in_cycles_kb(events: &[Event]) -> Result<u64, NoAllocation> {
                 (None, _) => {}
             }
         }
-        let has_cycles = events.iter().any(|e| !e.is_pause());
+        let has_cycles = events.iter().any(|e| e.heap.is_some());
         if has_cycles && least_id.is_none() {
             return Err(NoAllocation::NoTables);
         }
@@ -406,6 +444,7 @@ mod tests {
             clock: None,
             events,
             stalls: Stalls::default(),
+            pacing_ms: None,
             safepoints: Vec::new(),
             unrecognized: 0,
             unread_pauses: 0,

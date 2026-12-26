@@ -464,12 +464,17 @@ fn rejects() {
         Error::LegacyFormat
     ));
     assert!(matches!(fail("hello"), Error::NotGcLog));
-    for name in ["Epsilon", "Shenandoah"] {
-        match fail(&format!("[0.005s][info][gc] Using {name}")) {
-            Error::UnsupportedCollector(found) => assert_eq!(found, name),
-            other => panic!("{other:?}"),
-        }
-    }
+    let epsilon = fail("[0.005s][info][gc] Using Epsilon");
+    assert!(matches!(epsilon, Error::UnsupportedCollector(_)));
+    assert_eq!(
+        epsilon.to_string(),
+        "unsupported collector: Epsilon, which never collects, so there is nothing to analyze"
+    );
+    let cms = fail("[0.005s][info][gc] Using Concurrent Mark Sweep");
+    assert_eq!(
+        cms.to_string(),
+        "unsupported collector: Concurrent Mark Sweep"
+    );
     // Real pauses, but nothing says which collector made them.
     assert!(matches!(
         fail("[7.0s][gc] GC(8) Pause Full (System.gc()) 84M->59M(128M) 1.912ms"),

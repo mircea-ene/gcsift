@@ -10,7 +10,7 @@ use crate::model::{
 };
 use crate::room::{Basis, Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
 use crate::stats::Summary;
-use crate::units::{count, millis, percent_down, size, span};
+use crate::units::{count, millis, percent_down, share_of_run_time, size, span};
 
 const MIN_THROUGHPUT_PCT: f64 = 95.0;
 /// Of the heap or the old generation, after a full GC.
@@ -49,6 +49,7 @@ pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
     let mut found = full_gcs(log, s, known);
     let others = [
         after_full_gc,
+        degenerated_gcs(log, s),
         lack_of_space(log),
         pinned_regions(log),
         humongous_allocations(log),
@@ -57,6 +58,7 @@ pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
         out_of_memory(log),
         allocation_stalls(log, s),
         relocation_stalls(log, s),
+        pacing(s),
         requested_cycles(log),
         unrecognized(s),
     ];
@@ -209,6 +211,10 @@ fn full_gcs_for(reason: Reason, events: &[&Event], log: &Log, s: &Summary) -> Fi
                     "Raise -Xmx, or start marking earlier with -XX:-G1UseAdaptiveIHOP and a \
                      lower -XX:InitiatingHeapOccupancyPercent (default 45)."
                 }
+                Collector::Shenandoah if !is_passive(log) => {
+                    "Raise -Xmx. If CPU time is left, more -XX:ConcGCThreads let Shenandoah free \
+                     memory before it runs out."
+                }
                 _ => "Raise -Xmx, or reduce how much the application keeps in memory.",
             },
         ),
@@ -217,9 +223,13 @@ fn full_gcs_for(reason: Reason, events: &[&Event], log: &Log, s: &Summary) -> Fi
             Severity::Info,
             format!("{number} requested by System.gc()"),
             match log.collector {
-                Collector::G1 | Collector::Shenandoah => {
+                Collector::G1 => {
                     "Find the caller, or use -XX:+ExplicitGCInvokesConcurrent to collect without \
                      a long pause."
+                }
+                Collector::Shenandoah => {
+                    "Find the caller, or use -XX:+ExplicitGCInvokesConcurrent to collect without \
+                     a long pause, which does not work in passive mode."
                 }
                 _ => "Find the caller and check whether it needs a full GC.",
             },
@@ -243,6 +253,78 @@ fn full_gcs_for(reason: Reason, events: &[&Event], log: &Log, s: &Summary) -> Fi
         evidence,
         advice: advice.to_string(),
     }
+}
+
+/// Cycles of Shenandoah that the application had to wait for.
+fn degenerated_gcs(log: &Log, s: &Summary) -> Option<Finding> {
+    /// Longer than what anyone expects of a collector that works beside the application.
+    const LONG_MS: f64 = 100.0;
+    let events: Vec<&Event> = log
+        .events
+        .iter()
+        .filter(|e| e.kind == Kind::Degenerated)
+        .collect();
+    if events.is_empty() {
+        return None;
+    }
+    let is_passive = is_passive(log);
+    let cost = Cost::of(&events, log, s);
+    let cycles: usize = s.cycles.iter().map(|(_, number)| number).sum();
+    let collections = cycles + events.len() + s.full_gcs;
+    let are_many = events.len() * 10 >= collections;
+    let severity = match cost.level {
+        Level::Stalled => Severity::Critical,
+        Level::Often | Level::Long => Severity::Warning,
+        Level::Ordinary if is_passive => Severity::Info,
+        Level::Ordinary if are_many || longest_ms(&events) >= LONG_MS => Severity::Warning,
+        Level::Ordinary => Severity::Info,
+    };
+    let number = count(events.len(), "degenerated GC");
+    let length = format!("{}{}", length(&events), cost.evidence);
+    let (title, evidence, advice) = if is_passive {
+        (
+            format!("{number} stopped the application"),
+            format!(
+                "No collection in this log ran beside the application, as in passive mode. {length}"
+            ),
+            "Passive mode always stops the application, and is meant for tests. If you set it, \
+             remove -XX:ShenandoahGCMode=passive. If not, raise -Xmx.",
+        )
+    } else {
+        (
+            number,
+            format!(
+                "In {} of {}, memory ran out before Shenandoah was done or could start, so \
+                 the application had to wait for it. {length}",
+                events.len(),
+                count(collections, "collection"),
+            ),
+            if severity == Severity::Info {
+                "They are short and a small part of the collections. If they become more, raise -Xmx."
+            } else {
+                "Raise -Xmx. If CPU time is left, more -XX:ConcGCThreads free memory faster. To \
+                 start collections earlier, raise -XX:ShenandoahMinFreeThreshold (default 10), \
+                 which needs -XX:+UnlockExperimentalVMOptions."
+            },
+        )
+    };
+    Some(Finding {
+        severity,
+        title,
+        evidence,
+        advice: advice.to_string(),
+    })
+}
+
+/// Whether nothing in a log of Shenandoah ran beside the application, as in its passive mode.
+fn is_passive(log: &Log) -> bool {
+    // Other places are steps of a cycle, so one was running.
+    let has_no_cycle = |e: &Event| match e.kind {
+        Kind::Degenerated => e.name.contains("(Outside of Cycle)"),
+        Kind::Full => true,
+        _ => false,
+    };
+    log.collector == Collector::Shenandoah && log.events.iter().all(has_no_cycle)
 }
 
 /// `It took 1.000 ms.`
@@ -1126,16 +1208,48 @@ fn relocation_stalls(log: &Log, s: &Summary) -> Option<Finding> {
     })
 }
 
-/// Cycles of a collector that has no full GCs, so that a request does not stop the application.
+/// Shenandoah makes threads that allocate wait a little, so that it can free memory in time.
+fn pacing(s: &Summary) -> Option<Finding> {
+    /// As if one thread had waited for half of the time. Below this, the threads of a busy
+    /// application can have waited for a moment each without any harm.
+    const LARGE_PCT: f64 = 50.0;
+    let total_ms = s.notable_pacing_ms()?;
+    let share = s.pacing_share_pct();
+    let is_large = share.is_none_or(|share| share >= LARGE_PCT);
+    let of_run_time = share.map_or_else(String::new, |share| {
+        format!(", {}", share_of_run_time(share))
+    });
+    Some(Finding {
+        severity: if is_large {
+            Severity::Warning
+        } else {
+            Severity::Info
+        },
+        title: "Pacing slowed down threads that allocate".to_string(),
+        evidence: format!(
+            "They waited at least {} in total{of_run_time}. This adds up all threads, so with many \
+             of them each waited less. It is not in the pauses or the throughput, so these \
+             can look better than the application ran.",
+            millis(total_ms)
+        ),
+        advice: "Shenandoah does this to free memory before it runs out. Raise -Xmx, or allocate \
+                 less. If CPU time is left, more -XX:ConcGCThreads free memory faster."
+            .to_string(),
+    })
+}
+
+/// Cycles of a collector that runs beside the application, so that a request does not stop it.
 fn requested_cycles(log: &Log) -> Option<Finding> {
     let is_requested = |e: &&Event| !e.is_pause() && Reason::of(e) == Reason::SystemGc;
     let number = log.events.iter().filter(is_requested).count();
     (number > 0).then(|| Finding {
         severity: Severity::Info,
         title: format!("{} requested by System.gc()", count(number, "collection")),
-        evidence: "ZGC collected while the application ran. Only the thread that calls \
-                   System.gc() waits for the end."
-            .to_string(),
+        evidence: format!(
+            "{} collected while the application ran. Only the thread that calls System.gc() waits \
+             for the end.",
+            log.collector
+        ),
         advice: "Find the caller and check whether it needs this, because each collection takes \
                  CPU time."
             .to_string(),

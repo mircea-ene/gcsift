@@ -40,6 +40,17 @@ pub(crate) fn percent_down(percent: f64) -> String {
     format!("{:.2}%", (percent * 100.0 + 1e-6).floor() / 100.0)
 }
 
+/// A time that adds up several threads can be longer than the run time.
+pub(crate) fn share_of_run_time(percent: f64) -> String {
+    if percent < 0.1 {
+        "less than 0.1% of run time".to_string()
+    } else if percent < 100.0 {
+        format!("{percent:.1}% of run time")
+    } else {
+        format!("{:.1} times the run time", percent / 100.0)
+    }
+}
+
 /// `1 warning`, `2 warnings`
 pub(crate) fn count(n: impl TryInto<u64>, noun: &str) -> String {
     let n = n.try_into().unwrap_or(u64::MAX);
@@ -64,6 +75,9 @@ mod tests {
         assert_eq!(percent_down(94.999), "94.99%");
         assert_eq!(percent_down(99.87), "99.87%");
         assert_eq!(percent_down(100.0), "100.00%");
+        assert_eq!(share_of_run_time(0.04), "less than 0.1% of run time");
+        assert_eq!(share_of_run_time(12.34), "12.3% of run time");
+        assert_eq!(share_of_run_time(745.0), "7.5 times the run time");
         assert_eq!(count(1_u64, "note"), "1 note");
         assert_eq!(count(0_usize, "note"), "0 notes");
     }

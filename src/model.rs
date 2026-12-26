@@ -32,6 +32,9 @@ pub enum Kind {
     Young,
     Mixed,
     Full,
+    /// A cycle of Shenandoah that the application had to wait for, because memory ran out before the
+    /// collector was done or could start.
+    Degenerated,
     Remark,
     Cleanup,
     OtherPause,
@@ -95,8 +98,8 @@ pub struct Event {
     #[serde(skip)]
     pub old_generation: Option<OldGeneration>,
     pub evacuation_failure: Option<EvacuationFailure>,
-    /// What the application allocated during this cycle and since the one before it. Only for ZGC,
-    /// and `None` if the log does not have it, as with `-Xlog:gc`.
+    /// What the application allocated during this cycle or pause and since the one before it. Only
+    /// for ZGC and Shenandoah, and `None` if the log does not have it, as with `-Xlog:gc`.
     #[serde(skip)]
     pub allocated_kb: Option<u64>,
 }
@@ -212,6 +215,9 @@ pub struct Log {
     pub clock: Option<Clock>,
     pub events: Vec<Event>,
     pub stalls: Stalls,
+    /// How long Shenandoah slowed down threads that allocate, added up over all of them, in
+    /// milliseconds. `None` if the log does not have it.
+    pub pacing_ms: Option<f64>,
     pub safepoints: Vec<Safepoint>,
     /// Lines that look like a completed pause or concurrent phase but match no rule, and GC lines
     /// too long to read.

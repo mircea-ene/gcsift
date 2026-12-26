@@ -4,17 +4,19 @@
 
 gcsift reads JVM garbage collection logs and tells you whether GC caused a problem, which event did it, and whether your tuning change helped.
 
-> **Status: early development.** `gcsift report` (text, JSON and HTML), `gcsift check` and `gcsift compare` work for logs of G1, Parallel, Serial and ZGC (with one or two generations). The rest is planned.
+> **Status: early development.** `gcsift report` (text, JSON and HTML), `gcsift check` and `gcsift compare` work for every collector of the JDK that frees memory: G1, Parallel, Serial, ZGC and Shenandoah (both with one or two generations).
 >
-> Log ZGC with `-Xlog:gc*`. With only `-Xlog:gc`, it logs no pauses and no allocation rate, just collections and the waits of single threads (stalls).
+> Log ZGC and Shenandoah with `-Xlog:gc*`. With only `-Xlog:gc`, ZGC logs no pauses and no allocation rate, just collections and the waits of single threads (stalls). Shenandoah then logs its pauses, but not how much it slowed down threads that allocate (pacing).
+>
+> Not supported: Epsilon, which never collects, CMS, which JDK 14 removed, and logs of JDK 8.
 
-## Planned for the first version
+## What it does
 
 - Text, JSON and self-contained HTML reports
-- G1, Parallel, Serial, ZGC (including generational) and Shenandoah
+- G1, Parallel, Serial, ZGC and Shenandoah
 - Runs locally: no uploads, no JVM, no GUI
 
-It will read the unified log format from JDK 9 and later. For JDK 8 logs, keep using GCViewer.
+It reads the unified log format from JDK 9 and later. For JDK 8 logs, keep using GCViewer.
 
 ## Credits
 

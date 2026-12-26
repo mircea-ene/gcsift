@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Checks gcsift's pause statistics against GCViewer, run as a black box. GCViewer misreads ZGC, so
-# logs of ZGC are checked against a sum of their raw lines instead.
+# logs of ZGC are checked against a sum of their raw lines instead. Those of Shenandoah are checked
+# against both, because GCViewer does not tell which degenerated GCs became full GCs.
 #
 # Usage: GCVIEWER_CLASSES=<dir> tools/oracle.sh <log>...
 # Exits 1 if any metric differs or a log cannot be read, 2 on a usage error.
@@ -108,16 +109,21 @@ compare() {
         }' "$2"
 }
 
-# compare_zgc LOG_SUMMARY LOG
-compare_zgc() {
-    echo "  ZGC: not compared with GCViewer, which misreads ZGC pauses, but with the raw lines"
-    awk -v ours="$1" '
+# compare_raw LOG_SUMMARY LOG PAUSES
+# Adds up the lines that end with a pause in the pattern PAUSES and its length.
+compare_raw() {
+    awk -v ours="$1" -v pauses="GC\\\\([0-9]+\\\\) ([yYO]: )?Pause $3 [0-9.]+ms\\r?$" '
         BEGIN { split(ours, o, " ") }
-        match($0, /GC\([0-9]+\) ([yYO]: )?Pause (Mark Start|Mark End|Relocate Start)( \(Major\))? [0-9.]+ms\r?$/) {
+        match($0, /GC\([0-9]+\) (Cannot finish degeneration, upgrading to|Degenerated GC upgrading to|Cancelling GC: Upgrade To) Full GC\r?$/) {
+            upgraded++
+        }
+        $0 ~ pauses {
             sub(/ms\r?$/, "")
             count++
             total += $NF
             if ($NF + 0 > max) max = $NF + 0
+            full += / Pause Full /
+            degenerated += / Pause Degenerated GC /
         }
         function check(name, mine, value,    ok, diff) {
             diff = mine - value
@@ -129,6 +135,10 @@ compare_zgc() {
             check("pauseCount", o[1], count + 0)
             check("total ms", o[2], total + 0)
             check("max ms", o[4] + 0, max + 0)
+            if (o[7] != "-") {
+                check("full GCs", o[6], full + upgraded)
+                check("degenerated GCs", o[7], degenerated - upgraded)
+            }
             exit failed
         }' "$2"
 }
@@ -138,15 +148,19 @@ for log in "$@"; do
     echo "$log"
     if ! ours=$(PATH="$PATH:$HOME/.cargo/bin" cargo run --quiet --release \
         --manifest-path "$root/Cargo.toml" -- report --format json "$log" |
-        jq -r '.summary.pauses | if . then "\(.count) \(.total_ms) \(.min_ms) \(.max_ms) \(.avg_ms)"
-            else "0 0 - - -" end'); then
+        jq -r '.summary | (.pauses | if . then "\(.count) \(.total_ms) \(.min_ms) \(.max_ms) \(.avg_ms)"
+            else "0 0 - - -" end) + " \(.full_gcs) \(.degenerated_gcs // "-")"'); then
         echo "  FAILED: gcsift could not read it"
         status=1
         continue
     fi
     if grep -qE 'Using The Z Garbage Collector|(Garbage|Minor|Major) Collection \(' "$log"; then
-        compare_zgc "$ours" "$log" || status=1
+        echo "  ZGC: not compared with GCViewer, which misreads ZGC pauses, but with the raw lines"
+        compare_raw "$ours" "$log" '(Mark Start|Mark End|Relocate Start)( [(]Major[)])?' || status=1
         continue
+    fi
+    if [ "${ours##* }" != - ]; then
+        compare_raw "$ours" "$log" '.*' || status=1
     fi
     rm -f "$tmp/out.csv"
     if ! java -Djava.awt.headless=true -Duser.language=en -Duser.country=US \

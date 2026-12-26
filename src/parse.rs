@@ -83,6 +83,8 @@ struct Reader {
     settled_events: usize,
     /// An untagged `Using G1` that waits for the next GC line to show whose it is.
     held_banner: Option<String>,
+    /// The untagged line after it that says why the first collection starts.
+    held_trigger: Option<String>,
     saw_text: bool,
     /// Whether an event has uptime, and whether one has only a date.
     events_have_uptime: bool,
@@ -96,6 +98,8 @@ struct Reader {
     open_pause: Option<OpenPause>,
     /// Pauses that another pause or JVM run followed before their end, oldest first.
     abandoned: VecDeque<OpenPause>,
+    /// The GC ids of degenerated GCs that went on as full GCs and have not ended yet.
+    upgrades: VecDeque<u64>,
     cut_warnings: Warnings,
     gap_warnings: Warnings,
     sequences: Sequences,
@@ -155,6 +159,7 @@ impl Reader {
                 clock: None,
                 events: Vec::new(),
                 stalls: Stalls::default(),
+                pacing_ms: None,
                 safepoints: Vec::new(),
                 unrecognized: 0,
                 unread_pauses: 0,
@@ -176,6 +181,7 @@ impl Reader {
             finished: Vec::new(),
             settled_events: 0,
             held_banner: None,
+            held_trigger: None,
             saw_text: false,
             events_have_uptime: false,
             events_have_date: false,
@@ -184,6 +190,7 @@ impl Reader {
             runs_share_file: false,
             open_pause: None,
             abandoned: VecDeque::new(),
+            upgrades: VecDeque::new(),
             cut_warnings: Warnings::default(),
             gap_warnings: Warnings::default(),
             sequences: Sequences::default(),
@@ -249,6 +256,9 @@ impl Reader {
         }
         if collector::from_banner(l.msg).is_some() {
             return self.maybe_banner(raw, l);
+        }
+        if self.held_banner.is_some() && l.tags.is_none() && collector::is_trigger(l.msg) {
+            self.held_trigger = Some(raw.to_string());
         }
         let safepoint = parse_safepoint(l);
         if self.is_jvm_line(l, safepoint.is_some()) {
@@ -350,7 +360,8 @@ impl Reader {
             return Ok(false);
         }
         let known = self.log.events.len();
-        let is_nested = self.event_line(l, is_open_around)?;
+        let is_nested = self.event_line(l, is_open_around);
+        self.track_upgrade(l, known);
         if ended.is_some_and(|p| p.evacuation_failed)
             && let Some(event) = self.log.events.get_mut(known)
         {
@@ -383,6 +394,29 @@ impl Reader {
             self.dropped_pauses += u64::from(parse_line(&oldest.raw).msg.starts_with("Pause"));
         }
         is_nested
+    }
+
+    /// Makes a degenerated GC a full GC if an earlier line said that it became one. Like a failed
+    /// evacuation, the parser of a mixed log may not know. `known` is the number of events before
+    /// this line.
+    fn track_upgrade(&mut self, l: &Line, known: usize) {
+        let Some(gc_id) = l.gc_id else {
+            return;
+        };
+        if collector::is_upgrade(l.msg) {
+            // Two lines can say so.
+            if !self.upgrades.contains(&gc_id) {
+                self.upgrades.push_back(gc_id);
+            }
+            if self.upgrades.len() > MAX_ABANDONED {
+                self.upgrades.pop_front();
+            }
+        } else if let Some(event) = self.log.events.get_mut(known)
+            && let Some(at) = self.upgrades.iter().position(|&id| id == gc_id)
+            && collector::upgrade(event)
+        {
+            self.upgrades.remove(at);
+        }
     }
 
     /// Follows pauses from their `gc,start` line to the line with their length. Returns the pause
@@ -497,6 +531,8 @@ impl Reader {
     /// The runs of a mixed log are pieces of several JVMs, so nothing is kept per run.
     fn merge_mixed_runs(&mut self) {
         self.log.runs = 1;
+        // The rows of one JVM do not tell where those of another come between them.
+        self.log.pacing_ms = None;
         for event in &mut self.log.events {
             event.run = 1;
         }
@@ -555,10 +591,16 @@ impl Reader {
 
     /// A GC line shows whether the untagged banner before it came from the JVM.
     fn settle_banner(&mut self, l: &Line) -> Result<(), Error> {
-        match self.held_banner.take() {
-            Some(raw) if !l.has_gc_tag() => self.banner(&parse_line(&raw)),
-            _ => Ok(()),
+        let trigger = self.held_trigger.take();
+        if let Some(raw) = self.held_banner.take()
+            && !l.has_gc_tag()
+        {
+            self.banner(&parse_line(&raw))?;
+            if let Some(raw) = trigger {
+                self.event_line(&parse_line(&raw), false);
+            }
         }
+        Ok(())
     }
 
     fn banner(&mut self, l: &Line) -> Result<(), Error> {
@@ -634,7 +676,7 @@ impl Reader {
             return Err(Error::UnsupportedCollector(both));
         }
         self.collector = Some(found);
-        self.parser = Some(collector::parser_for(found)?);
+        self.parser = Some(collector::parser_for(found));
 
         let current = self.log.runs;
         for held in std::mem::take(&mut self.held) {
@@ -642,7 +684,7 @@ impl Reader {
                 self.parser = None;
                 self.log.runs = held.run;
             }
-            self.event_line(&parse_line(&held.raw), held.is_open_around)?;
+            self.event_line(&parse_line(&held.raw), held.is_open_around);
         }
         if self.dropped > 0 {
             self.log.unrecognized += self.dropped;
@@ -661,11 +703,11 @@ impl Reader {
     }
 
     /// Says whether the event before this one was nested in it, which makes them one.
-    fn event_line(&mut self, l: &Line, is_open_around: bool) -> Result<bool, Error> {
+    fn event_line(&mut self, l: &Line, is_open_around: bool) -> bool {
         if self.parser.is_none()
             && let Some(collector) = self.collector
         {
-            self.parser = Some(collector::parser_for(collector)?);
+            self.parser = Some(collector::parser_for(collector));
         }
         if let Some(parser) = &mut self.parser {
             let known = self.log.events.len();
@@ -673,11 +715,11 @@ impl Reader {
             if self.log.events.len() > known {
                 self.events_have_uptime |= l.uptime.is_some();
                 self.events_have_date |= l.uptime.is_none() && l.wall.is_some();
-                return Ok(collector::nests_full_gcs(self.collector)
-                    && collector::join_nested(&mut self.log.events, is_open_around));
+                return collector::nests_full_gcs(self.collector)
+                    && collector::join_nested(&mut self.log.events, is_open_around);
             }
         }
-        Ok(false)
+        false
     }
 
     fn finish(mut self) -> Result<Log, Error> {
@@ -842,7 +884,7 @@ fn may_become_gc_id(text: &str) -> bool {
 
 /// What to call a pause by its first words. Fixed texts, because they are printed.
 fn pause_name(msg: &str) -> &'static str {
-    const NAMES: [&str; 9] = [
+    const NAMES: [&str; 15] = [
         "Pause Young",
         "Pause Full",
         "Pause Mixed",
@@ -852,6 +894,12 @@ fn pause_name(msg: &str) -> &'static str {
         "Pause Mark Start",
         "Pause Mark End",
         "Pause Relocate Start",
+        "Pause Init Mark",
+        "Pause Final Mark",
+        "Pause Init Update Refs",
+        "Pause Final Update Refs",
+        "Pause Final Roots",
+        "Pause Degenerated GC",
     ];
     NAMES
         .into_iter()

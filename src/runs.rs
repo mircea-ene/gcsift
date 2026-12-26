@@ -29,12 +29,15 @@ const MAX_START_STEP_S: f64 = 1.0;
 /// of a JVM's startup, which takes a few milliseconds.
 const MAX_STARTUP_STEP_S: f64 = 1.0;
 
-/// Pauses that are a whole collection, not a step of a concurrent cycle.
-const WHOLE_PAUSES: [&str; 4] = [
+/// Pauses that are a whole collection, not a step of a concurrent cycle, and those at the start of
+/// a cycle, which always have the newest id.
+const WHOLE_PAUSES: [&str; 6] = [
     "Pause Young",
     "Pause Full",
     "Pause Mixed",
     "Pause Initial Mark",
+    "Pause Init Mark",
+    "Pause Degenerated GC",
 ];
 
 /// Whether this is the one line of each whole collection that comes in the order of the GC ids: the

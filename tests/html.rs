@@ -132,6 +132,7 @@ fn log_of(events: Vec<Event>) -> Log {
         clock: Some(Clock::Uptime),
         events,
         stalls: Stalls::default(),
+        pacing_ms: None,
         safepoints: Vec::new(),
         unrecognized: 0,
         unread_pauses: 0,

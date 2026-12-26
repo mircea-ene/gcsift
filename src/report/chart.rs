@@ -1,7 +1,7 @@
 //! Charts as inline SVG that needs no script. Widths are in percent, so that the page can be
 //! narrow without shrinking the text.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 
 use super::content::{NEEDS_PAUSES, max_heap, name_and_cause};
@@ -419,7 +419,11 @@ impl Mark {
             Kind::Young => Mark::Young,
             Kind::Mixed => Mark::Mixed,
             Kind::Full => Mark::Full,
-            Kind::Remark | Kind::Cleanup | Kind::OtherPause | Kind::Concurrent => Mark::Other,
+            Kind::Remark
+            | Kind::Cleanup
+            | Kind::Degenerated
+            | Kind::OtherPause
+            | Kind::Concurrent => Mark::Other,
         }
     }
 
@@ -697,7 +701,7 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
         .filter(|(_, e)| {
             matches!(
                 e.kind,
-                Kind::Young | Kind::Mixed | Kind::Full | Kind::Concurrent
+                Kind::Young | Kind::Mixed | Kind::Full | Kind::Degenerated | Kind::Concurrent
             )
         })
         .filter_map(|(i, e)| {
@@ -754,7 +758,7 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
     out.push_str("</ul>");
     let description = format!(
         "{} collections. The highest use was {} before and {} after a collection.",
-        grouped(collections.len() as u64),
+        grouped(number_of(&collections, log)),
         size(most_before),
         size(most_after)
     );
@@ -896,8 +900,8 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
             notes,
             " Shows {} of {} collections: those with the highest use before and after in every \
              small part of the axis.",
-            grouped(shown.len() as u64),
-            grouped(collections.len() as u64)
+            grouped(number_of(&shown, log)),
+            grouped(number_of(&collections, log))
         );
     }
     end(&mut out, &notes);
@@ -914,6 +918,21 @@ struct Collection {
     before_at: f64,
     before_kb: u64,
     after_kb: u64,
+}
+
+/// How many collections these are. Shenandoah frees memory twice in a cycle, and only the first of
+/// these has the cause. That one can be missing if not all are drawn.
+fn number_of(collections: &[Collection], log: &Log) -> u64 {
+    let events = || collections.iter().map(|c| &log.events[c.event]);
+    let is_second = |e: &Event| e.kind == Kind::Concurrent && e.cause.is_none();
+    let id = |e: &Event| (e.run, e.gc_id);
+    let seconds: HashSet<_> = events().filter(|e| is_second(e)).map(id).collect();
+    let both: HashSet<_> = events()
+        .filter(|e| e.kind == Kind::Concurrent && !is_second(e) && seconds.contains(&id(e)))
+        .map(id)
+        .collect();
+    let others = events().filter(|e| !is_second(e)).count();
+    (others + seconds.len() - both.len()) as u64
 }
 
 /// Takes one of the sizes of a collection, and where it is on the axis.
