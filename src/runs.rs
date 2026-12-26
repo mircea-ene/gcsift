@@ -1,6 +1,6 @@
 //! One JVM lifetime within a log: its clocks, its GC ids, and where the next one begins.
 
-use crate::collector::{is_cycle_in_order, is_stall, looks_timed};
+use crate::collector::{WHOLE_PAUSES, is_cycle_in_order, is_stall, looks_timed};
 use crate::line::Line;
 
 /// How far uptime may step back within one run. Threads stamp a line before they get to write
@@ -28,17 +28,6 @@ const MAX_START_STEP_S: f64 = 1.0;
 /// How soon after the last line of one file the next file goes on if it was changed in the middle
 /// of a JVM's startup, which takes a few milliseconds.
 const MAX_STARTUP_STEP_S: f64 = 1.0;
-
-/// Pauses that are a whole collection, not a step of a concurrent cycle, and those at the start of
-/// a cycle, which always have the newest id.
-const WHOLE_PAUSES: [&str; 6] = [
-    "Pause Young",
-    "Pause Full",
-    "Pause Mixed",
-    "Pause Initial Mark",
-    "Pause Init Mark",
-    "Pause Degenerated GC",
-];
 
 /// Whether this is the one line of each whole collection that comes in the order of the GC ids: the
 /// one with the length of the pause, or that of a cycle of ZGC.

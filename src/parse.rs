@@ -4,7 +4,7 @@ use std::collections::VecDeque;
 use std::io::{self, BufRead};
 use std::path::PathBuf;
 
-use crate::collector::{self, CollectorParser};
+use crate::collector::{self, CollectorParser, DEGENERATED_GC, UNNAMED_PAUSE};
 use crate::input::{self, RawLine, Warnings};
 use crate::line::{
     EPOCH_MIN_SECS, Line, ends_in_decorators, parse_decimal, parse_line, records, split_generation,
@@ -15,9 +15,6 @@ use crate::model::{
 };
 use crate::runs::{FinishedRun, Run, Sequences, is_in_order};
 use crate::units::count;
-
-/// What to call a pause whose line does not tell.
-const UNNAMED_PAUSE: &str = "a pause";
 
 /// A stop that a log without start lines shows before its end, and before it says of what kind.
 const ANNOUNCED_STOP: &str = "a degenerated or full GC";
@@ -31,9 +28,6 @@ const MAX_TRIGGER_S: f64 = 0.02;
 
 /// How far apart two times can seem in a log that shows whole seconds only.
 const WHOLE_SECOND_S: f64 = 1.0;
-
-/// The only pause that can go on as another one.
-const DEGENERATED_GC: &str = "Pause Degenerated GC";
 
 /// How much text is kept until a line gives the collector away. Enough for 100,000 pauses of a
 /// rotated log that lost its first file and has the banner of a later JVM.
@@ -635,7 +629,7 @@ impl Reader {
         if !is_pause {
             return None;
         }
-        let name = pause_name(msg);
+        let name = collector::pause_name(msg);
         let was_announced = self.identify_announced(gc_id, name, l);
         if !collector::looks_timed(msg) {
             if !was_announced {
@@ -1185,31 +1179,6 @@ fn may_become_gc_id(text: &str) -> bool {
         || text
             .strip_prefix("GC(")
             .is_some_and(|id| id.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// What to call a pause by its first words. Fixed texts, because they are printed.
-fn pause_name(msg: &str) -> &'static str {
-    const NAMES: [&str; 15] = [
-        "Pause Young",
-        "Pause Full",
-        "Pause Mixed",
-        "Pause Remark",
-        "Pause Cleanup",
-        "Pause Initial Mark",
-        "Pause Mark Start",
-        "Pause Mark End",
-        "Pause Relocate Start",
-        "Pause Init Mark",
-        "Pause Final Mark",
-        "Pause Init Update Refs",
-        "Pause Final Update Refs",
-        "Pause Final Roots",
-        DEGENERATED_GC,
-    ];
-    NAMES
-        .into_iter()
-        .find(|name| msg.starts_with(name))
-        .unwrap_or(UNNAMED_PAUSE)
 }
 
 /// `2.1: [GC pause (G1 Evacuation Pause) (young), 0.01 secs]`, optionally with a date first or

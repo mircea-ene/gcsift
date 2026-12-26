@@ -123,6 +123,48 @@ pub(crate) fn hides_allocation(collector: Collector) -> bool {
     matches!(collector, Collector::Zgc | Collector::Shenandoah)
 }
 
+/// The only pause that can go on as another one.
+pub(crate) const DEGENERATED_GC: &str = "Pause Degenerated GC";
+
+/// What to call a pause whose line does not tell.
+pub(crate) const UNNAMED_PAUSE: &str = "a pause";
+
+/// Pauses that are a whole collection, not a step of a concurrent cycle, and those at the start of
+/// a cycle, which always have the newest id.
+pub(crate) const WHOLE_PAUSES: [&str; 6] = [
+    "Pause Young",
+    "Pause Full",
+    "Pause Mixed",
+    "Pause Initial Mark",
+    "Pause Init Mark",
+    "Pause Degenerated GC",
+];
+
+/// What to call a pause by its first words. Fixed texts, because they are printed.
+pub(crate) fn pause_name(msg: &str) -> &'static str {
+    const NAMES: [&str; 15] = [
+        "Pause Young",
+        "Pause Full",
+        "Pause Mixed",
+        "Pause Remark",
+        "Pause Cleanup",
+        "Pause Initial Mark",
+        "Pause Mark Start",
+        "Pause Mark End",
+        "Pause Relocate Start",
+        "Pause Init Mark",
+        "Pause Final Mark",
+        "Pause Init Update Refs",
+        "Pause Final Update Refs",
+        "Pause Final Roots",
+        DEGENERATED_GC,
+    ];
+    NAMES
+        .into_iter()
+        .find(|name| msg.starts_with(name))
+        .unwrap_or(UNNAMED_PAUSE)
+}
+
 /// Whether a line with these tags that is cut before its text may be about a pause.
 pub(crate) fn is_for_pauses(collector: Option<Collector>, l: &Line) -> bool {
     if collector == Some(Collector::Zgc) {
