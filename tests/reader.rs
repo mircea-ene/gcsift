@@ -1081,6 +1081,61 @@ fn a_mix_is_recognized_in_any_file_of_a_set() {
     }
 }
 
+/// A line at `ms` milliseconds after 11:27:55, without uptime.
+fn dated_line(ms: u32, id: u32, msg: &str) -> String {
+    format!("[2026-12-26T11:27:55.{ms:03}+0200][info][gc] GC({id}) {msg}\n")
+}
+
+const DATED_BANNER: &str = "[2026-12-26T11:27:50.000+0200][info][gc] Using G1\n";
+
+#[test]
+fn a_pause_that_just_began_does_not_end_with_that_of_a_twin() {
+    // Two older ids in a row look like a restart, as only uptime would show that it is none.
+    let older = dated_line(669, 50, "Heap") + &dated_line(670, 51, "User=0.00s");
+    for pause in ["Pause Full (G1 Compaction Pause)", "Pause Young (Normal)"] {
+        let start = |ms: u32| dated_line(ms, 52, pause);
+        let end = |ms: u32| dated_line(ms, 52, &format!("{pause} 73M->29M(92M) 22.400ms"));
+        // Two equal JVMs in one file, whose collections with one id overlap. The second starts in
+        // the millisecond in which the first ends.
+        for older in ["", &older] {
+            let text = [
+                DATED_BANNER,
+                &start(668),
+                older,
+                &start(690),
+                &end(690),
+                &end(712),
+            ];
+            let got = log(&text.concat());
+            let seen = (got.mixed, unfinished(&got));
+            assert_eq!(seen, (true, vec![]), "{pause}{older}");
+        }
+        // One of them started in the file before.
+        let first = [DATED_BANNER, &start(668)].concat();
+        let other = dated_line(691, 53, "Pause Young (Concurrent Start)");
+        let mix = [start(690), other, end(691)].concat();
+        assert!(parse_texts(&[("gc.log.0", &first), ("gc.log", &mix)]).mixed);
+        // A single one, logged late, is the only pause that can end here.
+        let got = log(&[DATED_BANNER, &start(668), &older, &end(740)].concat());
+        assert_eq!(unfinished(&got), [], "{pause}");
+    }
+}
+
+#[test]
+fn a_restarted_jvm_ends_its_own_pause() {
+    let end = |at: &str| {
+        format!("[{at}s][info][gc] GC(3) Pause Full (G1 Compaction Pause) 60M->6M(64M) 9.0ms\n")
+    };
+    let killed = format!("{BANNER}{FULL_START}");
+    // It logs no starts, and its collection with that id comes earlier in its life.
+    let got = log(&format!("{killed}{BANNER}{}", end("2.000")));
+    assert_eq!(unfinished(&got), [(1, 1)]);
+    // Without a banner, its pause starts at the very same time.
+    let early = "[1.000s][info][gc] GC(0) Pause Young (Normal) 60M->6M(64M) 1.0ms\n";
+    let got = log(&format!("{killed}{early}{FULL_START}{}", end("5.009")));
+    assert_eq!((got.runs, unfinished(&got)), (2, vec![(1, 1)]));
+}
+
 #[test]
 fn evacuation_failures_of_mixed_jvms_are_all_counted() {
     let exhausted = |id: u32| format!("[7.000s][info][gc] GC({id}) To-space exhausted\n");
@@ -1100,6 +1155,28 @@ fn evacuation_failures_of_mixed_jvms_are_all_counted() {
         let mut ids = failures(format!("{BANNER}{}", lines.map(String::as_str).concat()));
         ids.sort_unstable();
         assert_eq!(ids, [5, 9], "{lines:?}");
+    }
+    // The line of one of two pauses with one id is not counted for both of them.
+    let line = |ms: u32, msg: &str| format!("[7.{ms:03}s][info][gc] GC(5) {msg}\n");
+    let start = |ms: u32| line(ms, "Pause Young (Normal)");
+    let end = |ms: u32| line(ms, "Pause Young (Normal) 60M->6M(64M) 16.0ms");
+    let failed = |ms: u32| line(ms, "To-space exhausted");
+    for (first, second, expected) in [
+        (failed(5), String::new(), 1),
+        (String::new(), failed(15), 1),
+        (failed(5), failed(15), 2),
+    ] {
+        let text = [
+            BANNER,
+            &start(0),
+            &first,
+            &start(10),
+            &second,
+            &end(16),
+            &end(26),
+        ]
+        .concat();
+        assert_eq!(failures(text), vec![5; expected], "{first}{second}");
     }
     // A JVM killed in such a pause leaves no failure to the next one's collection of that id.
     let killed = format!("{BANNER}{start_5}{failed_5}");

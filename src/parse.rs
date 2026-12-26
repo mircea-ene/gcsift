@@ -193,6 +193,19 @@ impl OpenPause {
         self.run == run || ((0.0..=MAX_S).contains(&uptime_s) && is_same_jvm)
     }
 
+    /// Which of several pauses this line most likely ends, or shows the start of: of those within
+    /// which the clocks put it, the nearest, and the latest of equals. `None` if there are none.
+    fn best_fit<'a>(
+        pauses: impl Iterator<Item = (usize, &'a OpenPause)>,
+        l: &Line,
+    ) -> Option<usize> {
+        pauses
+            .filter(|(_, p)| p.is_within(l))
+            .map(|(at, p)| (at, p.distance_s(l)))
+            .reduce(|best, next| if next.1 <= best.1 { next } else { best })
+            .map(|(at, _)| at)
+    }
+
     fn end(self, is_late: bool) -> EndedPause {
         EndedPause {
             file: self.file,
@@ -526,13 +539,9 @@ impl Reader {
             .chain(&mut self.open_pause)
             .filter(|p| p.name == ANNOUNCED_STOP)
             .collect();
-        // With two at once, the nearest is most likely its own.
-        let nearest = (announced.iter().enumerate())
-            .filter(|(_, p)| p.is_within(l))
-            .min_by(|(_, a), (_, b)| a.distance_s(l).total_cmp(&b.distance_s(l)))
-            .map(|(at, _)| at);
-        let found =
-            nearest.or_else(|| announced.iter().rposition(|p| p.run == run && !p.is_passed));
+        let known = announced.iter().map(|p| &**p).enumerate();
+        let found = OpenPause::best_fit(known, l)
+            .or_else(|| announced.iter().rposition(|p| p.run == run && !p.is_passed));
         let Some(pause) = found.and_then(|at| announced.get_mut(at)) else {
             return false;
         };
@@ -566,25 +575,49 @@ impl Reader {
             }
             return None;
         }
-        // Two JVMs that log to one file can pause under the same id. The clocks tell them apart.
-        let is_its = |p: &OpenPause| p.is(gc_id, name);
-        let sure = (self.abandoned.iter()).rposition(|p| is_its(p) && p.is_within(l));
-        let is_open = |p: &OpenPause| is_its(p) && (sure.is_none() || p.can_end_at(l));
-        if self.open_pause.as_ref().is_some_and(is_open) {
-            return self.open_pause.take().map(|p| p.end(false));
-        }
         let run = self.log.runs;
-        let found = sure.or_else(|| {
-            self.abandoned.iter().rposition(|p| {
-                // After a restart, a JVM that logs no starts can end a pause with the same GC id.
-                is_its(p) && (p.run == run || (name != DEGENERATED_GC && p.can_end_at(l)))
-            })
+        let open_at = self.abandoned.len();
+        let has_open = self.open_pause.is_some();
+        // The open one is among them until it is clear which one ends.
+        self.abandoned.extend(self.open_pause.take());
+        let waiting = &mut self.abandoned;
+        // After a restart, a JVM that logs no starts can end a pause with the same GC id.
+        let can_end = |(at, p): &(usize, &OpenPause)| {
+            p.is(gc_id, name)
+                && (*at == open_at
+                    || p.run == run
+                    || p.is_within(l)
+                    || (name != DEGENERATED_GC && p.can_end_at(l)))
+        };
+        let last = waiting.iter().enumerate().rfind(can_end);
+        let ended = last.map(|(at, _)| at).and_then(|last| {
+            // Two JVMs that log to one file can pause under the same id. The clocks tell them
+            // apart. The other one takes the place of the one that ends, and its file: whether
+            // lines of several JVMs are mixed shows in the places alone.
+            let known = waiting.iter().enumerate().filter(can_end);
+            if let Some(best) = OpenPause::best_fit(known, l) {
+                let files = (waiting[best].file, waiting[last].file);
+                waiting.swap(best, last);
+                (waiting[best].file, waiting[last].file) = files;
+                // A failed evacuation is logged just before the end, so if this one has none noted,
+                // that of the latest is most likely its own.
+                let failed = std::mem::take(&mut waiting[best].evacuation_failed);
+                let other = if waiting[last].evacuation_failed {
+                    best
+                } else {
+                    last
+                };
+                waiting[other].evacuation_failed = failed;
+            }
+            waiting.remove(last).map(|p| p.end(last < open_at))
         });
-        if let Some(at) = found {
-            return self.abandoned.remove(at).map(|p| p.end(true));
+        if has_open && ended.as_ref().is_none_or(|p| p.is_late) {
+            self.open_pause = self.abandoned.pop_back();
         }
-        self.abandon_open_pause();
-        None
+        if ended.is_none() {
+            self.abandon_open_pause();
+        }
+        ended
     }
 
     fn start_pause(&mut self, l: &Line, gc_id: u64, name: &'static str, is_partial: bool) {
