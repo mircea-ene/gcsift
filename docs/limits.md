@@ -22,7 +22,7 @@ java "-Xlog:gc*,safepoint:file=gc-%p.log:time,uptime,level,tags" -jar app.jar
 - Pass all files of a set to `report` or `check`. The JVM uses the numbers of the files again and again, so `gc.log.0` is not always the oldest. gcsift sorts by the timestamps, and says so if the order changed.
 - On Windows, the usual shells do not expand `gc.log*`, so name each file.
 - **The oldest or newest files are missing:** nothing in the log shows it, so there is no warning. With the oldest file, the names of the JDK and the maximum heap are also gone. For Parallel and Serial with only `-Xlog:gc`, gcsift can then be unable to tell the collector, and refuses the log.
-- **A file in the middle is missing:** gcsift warns that GC ids jump. The run time includes the missing part but the pauses do not, so throughput looks too high and the rates too low. `check` fails if the log proves it: the timestamps have both `time` and `uptime` and belong to one JVM, or the names of the files have a gap, such as `gc.log.0`, `gc.log.2` and `gc.log`. Otherwise the ids may be those of another JVM, and `check` can pass.
+- **A file in the middle is missing:** gcsift warns that GC ids jump. The run time includes the missing part but the pauses do not, so throughput looks too high and the rates too low. `check` fails if the log proves it: the timestamps have both `time` and `uptime` and belong to one JVM, or the names of the files have a gap, such as `gc.log.0`, `gc.log.2` and `gc.log`. Otherwise the ids may be those of another JVM, and `check` can pass. All this holds only for files that you pass one by one, see the last point.
 - **No `time` and no `uptime`:** the files are read in the order in which you name them. In a wrong order, a pause can seem to have no end or a file to be missing, and `check` fails.
 - **Only `uptime`, and the JVM was restarted:** the order of the files can be uncertain, and the run time wrong by the length of a file. If a pause goes on from one file to the next, `check` can then fail although the pause has an end. There is a warning, except for tiny files with hardly more than the startup lines.
 - `compare` takes one file for each side. Join a set first, oldest file first:
@@ -31,7 +31,7 @@ java "-Xlog:gc*,safepoint:file=gc-%p.log:time,uptime,level,tags" -jar app.jar
   cat $(ls -tr gc.log*) > joined.log
   ```
 
-  `ls -tr` sorts by the time of the last change, which copying can alter. Check that `gcsift report joined.log` does not warn. If logs are joined in the wrong order and the result is then split again, the run time can be wrong without a warning.
+  `ls -tr` sorts by the time of the last change, which copying can alter. Check first that `gcsift report gc.log*` does not warn about a missing file: in the joined file, gcsift does not notice one, and `check` and `compare` can then pass with wrong figures. If logs are joined in the wrong order and the result is then split again, the run time can be wrong without a warning.
 
 ## Several JVMs in one file
 

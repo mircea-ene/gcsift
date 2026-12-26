@@ -127,7 +127,7 @@ allocation rate            14038.6 MB/s    18157.0 MB/s  +29.3%
 
 Here the larger heap removed all full GCs except the one that the program asks for, and GC takes less time in total, but each pause is longer.
 
-With `--fail-above 10`, the exit code is 1 if a figure got worse by more than 10%. `compare` takes one file for each side. Join a rotated log first, oldest file first: `cat $(ls -tr gc.log*) > joined.log`.
+With `--fail-above 10`, the exit code is 1 if a figure got worse by more than 10%. `compare` takes one file for each side. Join a rotated log first, oldest file first: `cat $(ls -tr gc.log*) > joined.log`. Make sure that no file is missing, because gcsift cannot see that in a joined log.
 
 ## In CI
 
@@ -212,7 +212,7 @@ GCVIEWER_CLASSES=/path/to/gcviewer/target/classes tools/bench.sh
 ## Limits
 
 - Several JVMs that write to one file at the same time: gcsift often notices and says so, but run time and throughput are then unknown, and `check` can be wrong. Write one file for each JVM. A JVM that was restarted is fine.
-- If the first or last file of a rotated log is missing, gcsift cannot know. If one in the middle is missing, it warns, and throughput looks better than it was. `check` fails if the log proves it.
+- If the first or last file of a rotated log is missing, gcsift cannot know. If one in the middle is missing, it warns, and throughput looks better than it was. `check` fails if the log proves it. This works only for files that you pass one by one: in a file that you joined yourself, gcsift does not notice a missing part.
 - Logs without `time` or `uptime` have no throughput and no rates, and files are read in the order in which you name them.
 - With only `-Xlog:gc`, ZGC logs no pauses, and Shenandoah not how much it slowed down threads. A JVM that was killed during a pause then often leaves no trace of it.
 - gcsift keeps every pause in memory, about 300 MB for one million, and refuses logs with more than 10 million.
