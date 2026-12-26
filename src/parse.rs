@@ -18,9 +18,18 @@ use crate::units::count;
 /// What to call a pause whose line does not tell.
 const UNNAMED_PAUSE: &str = "a pause";
 
+/// A stop that a log without start lines shows before its end, and before it says of what kind.
+const ANNOUNCED_STOP: &str = "a degenerated or full GC";
+
 /// How many pauses that seemed to never end can still get their end, which is one for each other
 /// JVM that writes to the same stream.
 const MAX_ABANDONED: usize = 16;
+
+/// Between a trigger and the pause it starts, in seconds. In logs it was at most 0.01.
+const MAX_TRIGGER_S: f64 = 0.02;
+
+/// The only pause that can go on as another one.
+const DEGENERATED_GC: &str = "Pause Degenerated GC";
 
 /// How much text is kept until a line gives the collector away. Enough for 100,000 pauses of a
 /// rotated log that lost its first file and has the banner of a later JVM.
@@ -98,8 +107,6 @@ struct Reader {
     open_pause: Option<OpenPause>,
     /// Pauses that another pause or JVM run followed before their end, oldest first.
     abandoned: VecDeque<OpenPause>,
-    /// The GC ids of degenerated GCs that went on as full GCs and have not ended yet.
-    upgrades: VecDeque<u64>,
     cut_warnings: Warnings,
     gap_warnings: Warnings,
     sequences: Sequences,
@@ -122,7 +129,12 @@ struct OpenPause {
     file: usize,
     gc_id: u64,
     name: &'static str,
+    /// The clocks of the line that showed it.
+    uptime: Option<f64>,
+    wall: Option<f64>,
     evacuation_failed: bool,
+    /// Whether it is a degenerated GC that went on as a full GC.
+    upgraded: bool,
 }
 
 impl OpenPause {
@@ -130,10 +142,38 @@ impl OpenPause {
         self.gc_id == gc_id && self.name == name
     }
 
+    /// Whether the clocks show that the pause of this line had begun when this one was logged. In a
+    /// mixed log, lines of another JVM can look like a restart in between. After a real one, the
+    /// same GC id is that of another pause.
+    fn is_within(&self, l: &Line) -> bool {
+        let ms = collector::pause_ms(l.msg).unwrap_or(0.0);
+        let clocks = [(self.uptime, l.uptime), (self.wall, l.wall)];
+        let mut both = clocks.into_iter().filter_map(|(a, b)| a.zip(b)).peekable();
+        both.peek().is_some()
+            && both.all(|(at, end)| at <= end && at >= end - ms / 1000.0 - MAX_TRIGGER_S)
+    }
+
+    /// Whether this can be the pause that goes on as a full GC at this line, which does not tell when
+    /// it began. The uptime of a pause before a restart is higher, by chance the same, or taken
+    /// away by the banner.
+    fn can_go_on_at(&self, l: &Line, run: u32) -> bool {
+        const MAX_S: f64 = 1.0;
+        const MAX_DIFFERENCE_S: f64 = 0.05;
+        let between = |from: Option<f64>, to: Option<f64>| Some(to? - from?);
+        let Some(uptime_s) = between(self.uptime, l.uptime) else {
+            return self.run == run;
+        };
+        // In another JVM, the two clocks are apart by something else.
+        let is_same_jvm = between(self.wall, l.wall)
+            .is_none_or(|wall_s| (wall_s - uptime_s).abs() <= MAX_DIFFERENCE_S);
+        self.run == run || ((0.0..=MAX_S).contains(&uptime_s) && is_same_jvm)
+    }
+
     fn end(self, is_late: bool) -> EndedPause {
         EndedPause {
             file: self.file,
             evacuation_failed: self.evacuation_failed,
+            upgraded: self.upgraded,
             is_late,
         }
     }
@@ -143,6 +183,7 @@ struct EndedPause {
     /// The number of the file it started in.
     file: usize,
     evacuation_failed: bool,
+    upgraded: bool,
     /// Whether another pause started after it.
     is_late: bool,
 }
@@ -160,6 +201,7 @@ impl Reader {
                 events: Vec::new(),
                 stalls: Stalls::default(),
                 pacing_ms: None,
+                worst_pacing: Vec::new(),
                 safepoints: Vec::new(),
                 unrecognized: 0,
                 unread_pauses: 0,
@@ -190,7 +232,6 @@ impl Reader {
             runs_share_file: false,
             open_pause: None,
             abandoned: VecDeque::new(),
-            upgrades: VecDeque::new(),
             cut_warnings: Warnings::default(),
             gap_warnings: Warnings::default(),
             sequences: Sequences::default(),
@@ -291,9 +332,9 @@ impl Reader {
                 .map_or_else(|| may_become_gc_id(l.msg), |_| "Pause".starts_with(l.msg))
         {
             self.log.may_have_gc = true;
-            self.start_pause(l.gc_id.unwrap_or(u64::MAX), UNNAMED_PAUSE, true);
+            self.start_pause(l, l.gc_id.unwrap_or(u64::MAX), UNNAMED_PAUSE, true);
         } else if let Some(gc_id) = l.gc_id {
-            ended = self.track_pause(gc_id, l.msg, is_partial);
+            ended = self.track_pause(gc_id, l, is_partial);
         }
         if self.log.jdk.is_none() {
             self.log.jdk = parse_version(l.msg);
@@ -359,9 +400,14 @@ impl Reader {
         if l.gc_id.is_none() && !is_jvms {
             return Ok(false);
         }
+        self.track_stop(l);
         let known = self.log.events.len();
         let is_nested = self.event_line(l, is_open_around);
-        self.track_upgrade(l, known);
+        if ended.is_some_and(|p| p.upgraded)
+            && let Some(event) = self.log.events.get_mut(known)
+        {
+            collector::upgrade(event);
+        }
         if ended.is_some_and(|p| p.evacuation_failed)
             && let Some(event) = self.log.events.get_mut(known)
         {
@@ -396,33 +442,79 @@ impl Reader {
         is_nested
     }
 
-    /// Makes a degenerated GC a full GC if an earlier line said that it became one. Like a failed
-    /// evacuation, the parser of a mixed log may not know. `known` is the number of events before
-    /// this line.
-    fn track_upgrade(&mut self, l: &Line, known: usize) {
-        let Some(gc_id) = l.gc_id else {
-            return;
-        };
-        if collector::is_upgrade(l.msg) {
-            // Two lines can say so.
-            if !self.upgrades.contains(&gc_id) {
-                self.upgrades.push_back(gc_id);
+    /// Opens a pause at other lines than its start that only come when the application stops, so
+    /// that a JVM that was killed then is noticed with `-Xlog:gc` too, which has no start lines.
+    fn track_stop(&mut self, l: &Line) {
+        if let Some(gc_id) = l.gc_id {
+            if collector::is_upgrade(l.msg) {
+                self.upgrade_pause(gc_id, l);
             }
-            if self.upgrades.len() > MAX_ABANDONED {
-                self.upgrades.pop_front();
+        } else if collector::announces_stop(l.msg) {
+            self.log.may_have_gc = true;
+            let run = self.log.runs;
+            // Two threads can log the same one. In a mixed log, another JVM has another uptime.
+            let is_known = |p: &OpenPause| {
+                p.name == ANNOUNCED_STOP
+                    && p.run == run
+                    && (p.uptime.zip(l.uptime))
+                        .is_none_or(|(at, now)| (now - at).abs() <= MAX_TRIGGER_S)
+            };
+            if !self.open_pause.as_ref().is_some_and(is_known) {
+                self.start_pause(l, u64::MAX, ANNOUNCED_STOP, false);
             }
-        } else if let Some(event) = self.log.events.get_mut(known)
-            && let Some(at) = self.upgrades.iter().position(|&id| id == gc_id)
-            && collector::upgrade(event)
-        {
-            self.upgrades.remove(at);
         }
+    }
+
+    /// Notes that a degenerated GC goes on as a full GC. Like a failed evacuation, the parser of a
+    /// mixed log may not know.
+    fn upgrade_pause(&mut self, gc_id: u64, l: &Line) {
+        self.identify_announced(gc_id, DEGENERATED_GC, l);
+        let run = self.log.runs;
+        let mut started = self.abandoned.iter_mut().chain(&mut self.open_pause).rev();
+        let known = started.find(|p| p.is(gc_id, DEGENERATED_GC) && p.can_go_on_at(l, run));
+        if let Some(pause) = known {
+            pause.upgraded = true;
+            return;
+        }
+        self.start_pause(l, gc_id, DEGENERATED_GC, false);
+        if let Some(pause) = &mut self.open_pause {
+            pause.upgraded = true;
+        }
+    }
+
+    /// Tells which pause a trigger announced, now that a line has its GC id. Says whether one was.
+    fn identify_announced(&mut self, gc_id: u64, name: &'static str, l: &Line) -> bool {
+        if name != DEGENERATED_GC && name != "Pause Full" {
+            return false;
+        }
+        let run = self.log.runs;
+        let mut known = self.abandoned.iter().chain(&self.open_pause);
+        // In a mixed log, the trigger can be that of another JVM.
+        if known.any(|p| p.is(gc_id, name) && (p.run == run || p.is_within(l))) {
+            return false;
+        }
+        let mut announced: Vec<&mut OpenPause> = self
+            .abandoned
+            .iter_mut()
+            .chain(&mut self.open_pause)
+            .filter(|p| p.name == ANNOUNCED_STOP)
+            .collect();
+        let found = announced
+            .iter()
+            .rposition(|p| p.is_within(l))
+            .or_else(|| announced.iter().rposition(|p| p.run == run));
+        let Some(pause) = found.and_then(|at| announced.get_mut(at)) else {
+            return false;
+        };
+        (pause.gc_id, pause.name) = (gc_id, name);
+        true
     }
 
     /// Follows pauses from their `gc,start` line to the line with their length. Returns the pause
     /// that ends here, if its start was seen. Whether its evacuation failed is noted because the
     /// parser of a mixed log does not know: it is replaced when another JVM's lines come between.
-    fn track_pause(&mut self, gc_id: u64, msg: &str, is_partial: bool) -> Option<EndedPause> {
+    fn track_pause(&mut self, gc_id: u64, l: &Line, is_partial: bool) -> Option<EndedPause> {
+        let msg = l.msg;
         if collector::is_evacuation_failure(msg) {
             let mut started = self.abandoned.iter_mut().chain(&mut self.open_pause).rev();
             if let Some(pause) = started.find(|p| p.gc_id == gc_id && p.name != "Pause Full") {
@@ -437,11 +529,17 @@ impl Reader {
             return None;
         }
         let name = pause_name(msg);
+        let was_announced = self.identify_announced(gc_id, name, l);
         if !collector::looks_timed(msg) {
-            self.start_pause(gc_id, name, is_partial);
+            if !was_announced {
+                self.start_pause(l, gc_id, name, is_partial);
+            }
         } else if self.open_pause.as_ref().is_some_and(|p| p.is(gc_id, name)) {
             return self.open_pause.take().map(|p| p.end(false));
-        } else if let Some(at) = self.abandoned.iter().rposition(|p| p.is(gc_id, name)) {
+        } else if let Some(at) = self.abandoned.iter().rposition(|p| {
+            p.is(gc_id, name)
+                && (p.run == self.log.runs || name != DEGENERATED_GC || p.is_within(l))
+        }) {
             return self.abandoned.remove(at).map(|p| p.end(true));
         } else {
             self.abandon_open_pause();
@@ -449,7 +547,7 @@ impl Reader {
         None
     }
 
-    fn start_pause(&mut self, gc_id: u64, name: &'static str, is_partial: bool) {
+    fn start_pause(&mut self, l: &Line, gc_id: u64, name: &'static str, is_partial: bool) {
         // The end of a pause, cut off, is not a new pause.
         let is_its_end = is_partial
             && self
@@ -464,7 +562,10 @@ impl Reader {
                 file: self.files,
                 gc_id,
                 name,
+                uptime: l.uptime,
+                wall: l.wall,
                 evacuation_failed: false,
+                upgraded: false,
             });
         }
     }
@@ -533,6 +634,7 @@ impl Reader {
         self.log.runs = 1;
         // The rows of one JVM do not tell where those of another come between them.
         self.log.pacing_ms = None;
+        self.log.worst_pacing.clear();
         for event in &mut self.log.events {
             event.run = 1;
         }
@@ -597,10 +699,15 @@ impl Reader {
         {
             self.banner(&parse_line(&raw))?;
             if let Some(raw) = trigger {
-                self.event_line(&parse_line(&raw), false);
+                self.trigger_line(&parse_line(&raw));
             }
         }
         Ok(())
+    }
+
+    fn trigger_line(&mut self, l: &Line) {
+        self.track_stop(l);
+        self.event_line(l, false);
     }
 
     fn banner(&mut self, l: &Line) -> Result<(), Error> {
@@ -610,6 +717,10 @@ impl Reader {
             self.abandon_open_pause();
             let next = self.run.split_at_banner(l);
             self.next_run(next);
+        }
+        // The uptime of this JVM can be the same by chance, above all if it fails like the last.
+        for pause in &mut self.abandoned {
+            pause.uptime = None;
         }
         self.track_run(l);
         self.run.starts_here();
@@ -728,6 +839,9 @@ impl Reader {
             && self.run.tagged.is_none()
         {
             self.banner(&parse_line(&raw))?;
+            if let Some(raw) = self.held_trigger.take() {
+                self.trigger_line(&parse_line(&raw));
+            }
         }
         self.record_waiting_pauses();
         let last = std::mem::replace(&mut self.run, Run::new(true));
@@ -899,7 +1013,7 @@ fn pause_name(msg: &str) -> &'static str {
         "Pause Init Update Refs",
         "Pause Final Update Refs",
         "Pause Final Roots",
-        "Pause Degenerated GC",
+        DEGENERATED_GC,
     ];
     NAMES
         .into_iter()

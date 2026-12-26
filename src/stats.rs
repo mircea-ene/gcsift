@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use serde::{Serialize, Serializer};
 
 use crate::collector;
-use crate::model::{Clock, Collector, Event, Kind, Log, Stalls, Unfinished};
+use crate::model::{Clock, Collector, Event, Kind, Log, Stalls, Unfinished, WorstPacing};
 
 const LONGEST: usize = 5;
 
@@ -79,6 +79,19 @@ pub struct Summary {
     /// the throughput. `None` if the log does not have it.
     #[serde(rename = "pacing_total_ms", skip_serializing_if = "Option::is_none")]
     pub pacing_ms: Option<f64>,
+    /// How long the thread that waited longest was slowed down, at least, and which share of the
+    /// time that is, in the run with the largest share. `None` if the log does not tell the threads
+    /// apart, as with JDK 25.
+    #[serde(
+        rename = "pacing_worst_thread_ms",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub worst_pacing_ms: Option<f64>,
+    #[serde(
+        rename = "pacing_worst_thread_pct",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub worst_pacing_pct: Option<f64>,
     /// Collections that ran beside the application, by cause, most frequent first.
     #[serde(
         rename = "collections_by_cause",
@@ -112,6 +125,13 @@ pub enum NoAllocation {
     BeforeFirst,
 }
 
+/// How long threads were slowed down, by what the log can tell.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Pacing {
+    WorstThread { ms: f64, share_pct: f64 },
+    AllThreads { ms: f64, share_pct: Option<f64> },
+}
+
 impl Summary {
     /// Why there is no run time although the log has times.
     pub(crate) fn why_no_run_time(&self) -> Option<&'static str> {
@@ -130,15 +150,20 @@ impl Summary {
         Some(self.pacing_ms? / 10.0 / run_time_s)
     }
 
-    /// The time in which threads were slowed down, if it is enough to speak of.
-    pub(crate) fn notable_pacing_ms(&self) -> Option<f64> {
+    /// The time in which threads were slowed down, if it is enough to speak of. That of a single
+    /// thread decides if the log has it: a sum over many threads can be large without any harm.
+    pub(crate) fn notable_pacing(&self) -> Option<Pacing> {
         const LEAST_PCT: f64 = 5.0;
         /// If there is no run time to compare with.
         const LEAST_MS: f64 = 1000.0;
-        self.pacing_ms.filter(|&ms| {
-            self.pacing_share_pct()
-                .map_or(ms >= LEAST_MS, |share| share >= LEAST_PCT)
-        })
+        if let Some((ms, share_pct)) = self.worst_pacing_ms.zip(self.worst_pacing_pct) {
+            return (share_pct >= LEAST_PCT).then_some(Pacing::WorstThread { ms, share_pct });
+        }
+        let ms = self.pacing_ms?;
+        let share_pct = self.pacing_share_pct();
+        share_pct
+            .map_or(ms >= LEAST_MS, |share| share >= LEAST_PCT)
+            .then_some(Pacing::AllThreads { ms, share_pct })
     }
 
     /// Why pauses or stalls are missing from the numbers, if some are known to be.
@@ -169,6 +194,10 @@ pub fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
 }
 
 pub fn summarize(log: &Log) -> Summary {
+    let worst_pacing = log
+        .worst_pacing
+        .iter()
+        .max_by(|a, b| a.share_pct().total_cmp(&b.share_pct()));
     let mut durations = Vec::new();
     let mut causes: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut longest: Vec<&Event> = Vec::with_capacity(LONGEST + 1);
@@ -255,6 +284,8 @@ pub fn summarize(log: &Log) -> Summary {
         },
         stall_times: stalls.flatten(),
         pacing_ms: log.pacing_ms,
+        worst_pacing_ms: worst_pacing.map(|worst| worst.ms),
+        worst_pacing_pct: worst_pacing.map(WorstPacing::share_pct),
         cycles,
         unread_stalls: log.stalls.unread,
         out_of_memory: log.stalls.out_of_memory,
@@ -406,6 +437,7 @@ mod tests {
             old_generation: None,
             evacuation_failure: None,
             allocated_kb: None,
+            large_object: None,
         }
     }
 
@@ -445,6 +477,7 @@ mod tests {
             events,
             stalls: Stalls::default(),
             pacing_ms: None,
+            worst_pacing: Vec::new(),
             safepoints: Vec::new(),
             unrecognized: 0,
             unread_pauses: 0,

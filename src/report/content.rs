@@ -6,7 +6,7 @@ use crate::collector;
 use crate::findings::{Finding, Severity};
 use crate::line::format_utc;
 use crate::model::{Clock, Collector, Event, StallTimes, Stalls};
-use crate::stats::{MIN_CYCLES, NO_CAUSE, NoAllocation, PauseStats, Summary};
+use crate::stats::{MIN_CYCLES, NO_CAUSE, NoAllocation, Pacing, PauseStats, Summary};
 use crate::units::{count, millis, percent_down, share_of_run_time, size, span};
 
 pub(crate) const NEEDS_UPTIME: &str =
@@ -61,7 +61,7 @@ pub(super) fn verdict(s: &Summary, f: &[Finding]) -> String {
         "gcsift cannot tell whether GC is a problem. "
     } else if s.pauses.is_none() {
         "No GC pauses in this log, so gcsift cannot tell whether GC is a problem. "
-    } else if s.notable_pacing_ms().is_some() {
+    } else if s.notable_pacing().is_some() {
         "Pacing slowed down threads, otherwise no GC problems found. "
     } else {
         "No GC problems found. "
@@ -73,8 +73,14 @@ pub(super) fn verdict(s: &Summary, f: &[Finding]) -> String {
     if let Some(stalls) = s.stall_times.filter(|stalls| stalls.count() > 0) {
         verdict.push_str(&format!("Longest stall {}. ", millis(stalls.max_ms())));
     }
-    if let Some(ms) = s.notable_pacing_ms() {
-        verdict.push_str(&format!("Pacing {} over all threads. ", millis(ms)));
+    match s.notable_pacing() {
+        Some(Pacing::WorstThread { ms, .. }) => {
+            verdict.push_str(&format!("Pacing up to {} for one thread. ", millis(ms)));
+        }
+        Some(Pacing::AllThreads { ms, .. }) => {
+            verdict.push_str(&format!("Pacing {} over all threads. ", millis(ms)));
+        }
+        None => {}
     }
     if s.pauses.is_none() && !s.cycles.is_empty() {
         verdict.push_str("This log has no pauses, -Xlog:gc* adds them.");
@@ -211,11 +217,21 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         let share = share.map_or_else(String::new, |share| {
             format!(", {}", share_of_run_time(share))
         });
+        let worst =
+            s.worst_pacing_ms
+                .zip(s.worst_pacing_pct)
+                .map_or_else(String::new, |(ms, share)| {
+                    format!(
+                        "; {}, {}, for the thread that waited longest",
+                        millis(ms),
+                        share_of_run_time(share)
+                    )
+                });
         rows.push((
             "Pacing",
             if ms > 0.0 {
                 format!(
-                    "at least {}{share}, added up over all threads that had to wait",
+                    "at least {}{share}, added up over all threads that had to wait{worst}",
                     millis(ms)
                 )
             } else {

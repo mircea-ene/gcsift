@@ -102,6 +102,36 @@ pub struct Event {
     /// for ZGC and Shenandoah, and `None` if the log does not have it, as with `-Xlog:gc`.
     #[serde(skip)]
     pub allocated_kb: Option<u64>,
+    /// The large object that Shenandoah had no room for right before it stopped the application.
+    #[serde(skip)]
+    pub large_object: Option<LargeObject>,
+}
+
+/// An object that needs free memory in one piece, for which there was no room.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LargeObject {
+    pub size_kb: u64,
+    /// Whether the log shows that enough memory was free, but not in one piece.
+    pub is_split: bool,
+}
+
+/// How long the thread that pacing slowed down most had to wait in one run, at least.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorstPacing {
+    pub run: u32,
+    pub ms: f64,
+    /// The time that was looked at.
+    pub period_ms: f64,
+}
+
+impl WorstPacing {
+    pub fn share_pct(&self) -> f64 {
+        if self.period_ms > 0.0 {
+            (self.ms / self.period_ms * 100.0).min(100.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 impl Event {
@@ -218,6 +248,8 @@ pub struct Log {
     /// How long Shenandoah slowed down threads that allocate, added up over all of them, in
     /// milliseconds. `None` if the log does not have it.
     pub pacing_ms: Option<f64>,
+    /// One for each run whose log tells the threads apart, in run order.
+    pub worst_pacing: Vec<WorstPacing>,
     pub safepoints: Vec<Safepoint>,
     /// Lines that look like a completed pause or concurrent phase but match no rule, and GC lines
     /// too long to read.

@@ -293,6 +293,27 @@ fn a_full_gc_has_the_cause_of_its_own_trigger_only() {
 }
 
 #[test]
+fn a_full_metaspace_is_reported_whatever_mode_frees_it() {
+    let of = |trigger: &str| {
+        let forecast = "Free (24M) is below minimum threshold (25M)";
+        healthy(20).replace(forecast, trigger)
+    };
+    for trigger in [
+        "Implicit GC request (Metadata GC Clear Soft References)",
+        "GC request (Metadata GC Clear Soft References)",
+    ] {
+        let f = finding(&of(trigger), "20 collections to free metaspace");
+        assert_eq!(f.severity, Severity::Critical);
+        assert!(f.evidence.contains("limit was reached"), "{}", f.evidence);
+        assert!(f.advice.contains("-XX:MaxMetaspaceSize"), "{}", f.advice);
+        // The log does not show that the application failed.
+        assert!(verdicts(&of(trigger), &no_full_gcs()).starts_with("PASS"));
+    }
+    // Growth is normal.
+    assert_eq!(findings(&of("Metadata GC Threshold")), []);
+}
+
+#[test]
 fn full_gcs_are_critical_unless_they_were_asked_for() {
     let failed = [
         healthy(20),
@@ -448,6 +469,147 @@ fn a_degenerated_gc_is_explained() {
     assert!(verdicts(&text, &no_full_gcs()).starts_with("PASS"));
 }
 
+/// A degenerated or full GC after a failed allocation, as with `gc*`. `free` is what the log says
+/// about free memory right after the failure.
+fn after_failure(id: u64, request: &str, free: &str, pause: &str) -> String {
+    let at = 30.0 + id as f64;
+    let line = |tags: &str, text: &str| format!("[{at:.3}s][info][{tags}] {text}\n");
+    let free = if free.is_empty() {
+        String::new()
+    } else {
+        line("gc,free", free)
+    };
+    let start = pause.split(" 2").next().unwrap();
+    [
+        line("gc", &format!("Failed to allocate {request}")),
+        line("gc", "Trigger: Handle Allocation Failure"),
+        free,
+        line("gc,start", &format!("GC({id}) {start}")),
+        line(
+            "gc,free",
+            "Free: 200M, Max: 256K regular, 199M humongous, Frag: 1% external",
+        ),
+        line("gc", &format!("GC({id}) {pause}")),
+    ]
+    .concat()
+}
+
+#[test]
+fn a_large_object_without_room_in_one_piece_is_named() {
+    const DEGENERATED: &str = "Pause Degenerated GC (Outside of Cycle) 250M->50M(256M) 9.0ms";
+    const FULL: &str = "Pause Full 250M->50M(256M) 9.0ms";
+    let split = "Free: 48896K, Max: 256K regular, 3072K humongous, Frag: 94% external";
+    let lacking = "Free: 4096K, Max: 256K regular, 3072K humongous, Frag: 94% external";
+    let fits = "Free: 48896K, Max: 256K regular, 9216K humongous, Frag: 94% external";
+    let found = |request: &str, free: &str, pause: &str| {
+        let text = healthy(3) + &after_failure(3, request, free, pause);
+        let title = if pause == FULL {
+            "1 full GC"
+        } else {
+            "1 degenerated GC"
+        };
+        finding(&text, title)
+    };
+    for pause in [DEGENERATED, FULL] {
+        let f = found("Shared, 5876K", split, pause);
+        assert!(
+            f.evidence.contains("large object of 5.7 MB"),
+            "{}",
+            f.evidence
+        );
+        assert!(f.evidence.contains("not in one piece"), "{}", f.evidence);
+        assert!(!f.evidence.contains("ran out"), "{}", f.evidence);
+        assert!(f.advice.contains("large objects"), "{}", f.advice);
+        assert!(!f.advice.contains("ConcGCThreads"), "{}", f.advice);
+        // Free memory in one piece came later, or the log does not have it: no such claim.
+        for free in [fits, ""] {
+            let f = found("Shared, 1876K", free, pause);
+            assert!(
+                f.evidence.contains("large object of 1.8 MB"),
+                "{}",
+                f.evidence
+            );
+            assert!(!f.evidence.contains("one piece"), "{}", f.evidence);
+            assert!(f.advice.contains("large objects"), "{}", f.advice);
+        }
+        // Too little was free, or the object was a small one.
+        let real = [
+            found("Shared, 5876K", lacking, pause),
+            found("Shared, 7876K", "", pause),
+            found("Shared, 40B", split, pause),
+            found("TLAB, 300K", split, pause),
+        ];
+        for f in real {
+            assert!(!f.evidence.contains("large object"), "{}", f.evidence);
+            assert!(f.advice.contains("ConcGCThreads"), "{}", f.advice);
+        }
+    }
+    // Most of them decide.
+    let mixed = |large: u64| {
+        let one = |id: u64| {
+            let request = if id < 3 + large {
+                "Shared, 5876K"
+            } else {
+                "Shared, 40B"
+            };
+            after_failure(id, request, split, DEGENERATED)
+        };
+        let text = healthy(3) + &(3..8).map(one).collect::<String>();
+        finding(&text, "5 degenerated GCs")
+    };
+    assert!(
+        mixed(3).evidence.contains("3 of them"),
+        "{}",
+        mixed(3).evidence
+    );
+    assert!(
+        mixed(2).evidence.contains("ran out"),
+        "{}",
+        mixed(2).evidence
+    );
+}
+
+#[test]
+fn a_cause_without_a_name_is_not_shown() {
+    let split = "Free: 48896K, Max: 256K regular, 3072K humongous, Frag: 94% external";
+    let first = after_failure(
+        3,
+        "Shared, 5876K",
+        split,
+        "Pause Degenerated GC (Outside of Cycle) 250M->50M(256M) 9.0ms",
+    );
+    let trigger = "GC request (unknown GCCause)";
+    let full = caused(4, 34.0, trigger, "Pause Full 109M->53M(300M) 13.685ms");
+    let text = healthy(3) + &first + &full;
+    let report = text_report(&text);
+    assert!(!report.contains("unknown GCCause"), "{report}");
+    let f = finding(&text, "1 full GC");
+    assert!(
+        f.evidence.contains("large object of 5.7 MB"),
+        "{}",
+        f.evidence
+    );
+    // Another thread can log the failure right after the trigger.
+    let failure = "[33.000s][info][gc] Failed to allocate Shared, 5876K\n";
+    let stop = "[33.000s][info][gc] Trigger: Handle Allocation Failure\n";
+    let swapped = text.replace(&format!("{failure}{stop}"), &format!("{stop}{failure}"));
+    assert_ne!(swapped, text);
+    let f = finding(&swapped, "1 full GC");
+    assert!(
+        f.evidence.contains("large object of 5.7 MB"),
+        "{}",
+        f.evidence
+    );
+    // Another collection in between makes it unknown again.
+    let between = first.clone() + &cycle(4, 33.1) + &caused(5, 34.0, trigger, "Pause Full 1.0ms");
+    let f = finding(&(healthy(3) + &between), "1 full GC");
+    assert!(!f.evidence.contains("large object"), "{}", f.evidence);
+    // Without a failure right before it, nothing is known.
+    let f = finding(&(healthy(3) + &full), "1 full GC");
+    assert!(f.evidence.contains("no cause logged"), "{}", f.evidence);
+    assert!(!f.evidence.contains("large object"), "{}", f.evidence);
+}
+
 #[test]
 fn passive_mode_always_stops_the_application() {
     let pause = "Pause Degenerated GC (Outside of Cycle) 250M->50M(256M) 8.000ms";
@@ -483,13 +645,37 @@ fn pacing_row(at: f64, us: u64) -> String {
 }
 
 /// JDK 17 logs how long threads waited in the latest cycle, with a table of the threads.
+fn pacing_table(at: f64, threads: &[(&str, u64)]) -> String {
+    let line = |text: &str| format!("[{at:.3}s][info][gc,stats] {text}\n");
+    let all: u64 = threads.iter().map(|t| t.1).sum();
+    let sums = [("<total>", all), ("<average total>", 0)];
+    let rows: String = threads
+        .iter()
+        .chain(&sums)
+        .map(|(name, ms)| (name, ms, *ms as f64 / 10.0))
+        .map(|(name, ms, pct)| line(&format!("   {ms:>5} of  1000 ms ({pct:>5.1}%): {name}")))
+        .collect();
+    line("Allocation pacing accrued:") + &rows
+}
+
+/// Ten cycles of JDK 17 in 10 s. In each, all of `threads` waited, for these many milliseconds.
+fn paced_threads(threads: &[(&str, u64)]) -> String {
+    let all: u64 = threads.iter().map(|t| t.1).sum();
+    let cycles = (0..10).map(|id| {
+        let at = 1.0 + id as f64;
+        let row = pacing_row(at, all * 1000);
+        format!("{}{row}{}", cycle(id, at - 0.01), pacing_table(at, threads))
+    });
+    cycles.collect()
+}
+
 fn paced_17(rows: &[(f64, u64)]) -> String {
     let rows = rows.iter().enumerate().map(|(id, &(at, us))| {
         format!(
             "[{at:.3}s][info][gc] GC({id}) Pause Init Mark (unload classes) 0.1ms\n{}\
-             [{at:.3}s][info][gc,stats] Allocation pacing accrued:\n\
-             [{at:.3}s][info][gc,stats]     110 of   151 ms ( 73.1%): main\n",
-            pacing_row(at, us)
+             {}",
+            pacing_row(at, us),
+            pacing_table(at, &[("main", us / 1000)])
         )
     });
     rows.collect()
@@ -584,20 +770,83 @@ fn a_little_pacing_is_no_problem() {
 }
 
 #[test]
-fn pacing_is_judged_by_its_share_of_the_run_time() {
-    let run_time_s = summary(&paced_17(&[(1.0, 1), (4.0, 1)])).wall_s.unwrap();
-    let severity = |share_pct: f64| {
-        let us = (run_time_s * share_pct * 1e4) as u64;
-        let found = findings(&paced_17(&[(1.0, 0), (4.0, us)]));
+fn pacing_is_judged_by_the_worst_thread() {
+    let severity = |threads: &[(&str, u64)]| {
+        let found = findings(&paced_threads(threads));
         found.first().map(|f| f.severity)
     };
-    assert_eq!(severity(4.9), None);
-    assert_eq!(severity(5.1), Some(Severity::Info));
-    assert_eq!(severity(49.0), Some(Severity::Info));
-    assert_eq!(severity(51.0), Some(Severity::Warning));
+    assert_eq!(severity(&[("main", 45), ("b", 10)]), None);
+    assert_eq!(severity(&[("main", 55), ("b", 10)]), Some(Severity::Info));
+    assert_eq!(severity(&[("main", 240)]), Some(Severity::Info));
+    assert_eq!(severity(&[("main", 260)]), Some(Severity::Warning));
+    // Many threads that each lost 1% are no problem, although the sum is 2 times the run time.
+    let names: Vec<String> = (0..200).map(|n| format!("Thread-{n}")).collect();
+    let many: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 10)).collect();
+    let many = paced_threads(&many);
+    assert_eq!(findings(&many), []);
+    let limits = no_full_gcs();
+    assert!(!verdicts(&many, &limits).contains("NOTE"));
+    let report = text_report(&many);
+    assert!(report.contains("No GC problems found."), "{report}");
+    assert!(report.contains("Pacing "), "{report}");
+
+    let text = paced_threads(&[("main", 600), ("b", 900)]);
+    let f = finding(&text, "Pacing");
+    assert!(
+        f.evidence
+            .contains("The thread that waited longest lost 90.0% of run time (9.000 s)"),
+        "{}",
+        f.evidence
+    );
+    assert!(f.evidence.contains("15.000 s"), "{}", f.evidence);
+    let checked = verdicts(&text, &limits);
+    assert!(
+        checked.contains("NOTE  pacing: 9.000 s, for the thread"),
+        "{checked}"
+    );
+}
+
+#[test]
+fn a_thread_is_followed_by_its_name() {
+    let share = |text: &str| summary(text).worst_pacing_pct;
+    // New threads in each cycle, more than are followed. One goes on.
+    let mut text = String::new();
+    for id in 0..40 {
+        let at = 1.0 + id as f64;
+        let names: Vec<String> = (0..1000).map(|n| format!("t{id}-{n}")).collect();
+        let mut threads: Vec<(&str, u64)> = names.iter().map(|n| (n.as_str(), 5)).collect();
+        threads.push(("main", 500));
+        text += &(cycle(id, at - 0.01) + &pacing_row(at, 5_500_000) + &pacing_table(at, &threads));
+    }
+    close(share(&text).unwrap(), 50.0);
+    // Two threads with one name: neither surely waited longer than the one that waited less.
+    let twins = paced_threads(&[("pool", 300), ("pool", 20)]);
+    close(share(&twins).unwrap(), 2.0);
+    // Each JVM has threads of its own.
+    let one = paced_threads(&[("main", 300)]);
+    close(share(&(one.clone() + BANNER + &one)).unwrap(), 30.0);
+    // Threads of the application are not in the lines of others.
+    let quoted = one.replace("[gc,stats]", "[app]");
+    assert_eq!(share(&quoted), None);
+}
+
+#[test]
+fn a_sum_over_all_threads_is_no_warning() {
+    let run_time_s = summary(&paced_25(0, &[(1.0, 1), (4.0, 1)])).wall_s.unwrap();
+    let found = |share_pct: f64| {
+        let us = (run_time_s * share_pct * 1e4) as u64;
+        findings(&paced_25(0, &[(1.0, 0), (4.0, us)])).pop()
+    };
+    assert_eq!(found(4.9), None);
+    for share_pct in [5.1, 51.0, 700.0] {
+        let f = found(share_pct).unwrap();
+        assert_eq!(f.severity, Severity::Info);
+        assert!(f.evidence.contains("adds up all threads"), "{}", f.evidence);
+        assert!(f.evidence.contains("does not say"), "{}", f.evidence);
+    }
     // Without times there is no share.
     let untimed = |us: u64| {
-        let text = paced_17(&[(1.0, us)]).replace("[1.000s]", "");
+        let text = paced_25(0, &[(1.0, us)]).replace("[1.000s]", "");
         findings(&(BANNER.replace("[0.006s]", "") + &text)).len()
     };
     assert_eq!((untimed(999_000), untimed(1_001_000)), (0, 1));
@@ -612,6 +861,7 @@ fn pacing_of_mixed_jvms_is_unknown() {
             100 + i
         );
         text += &pacing_row(100.0 + i as f64, 900_000);
+        text += &pacing_table(100.0 + i as f64, &[("main", 900)]);
         text += &format!(
             "[{}.0s][info][gc] GC({}) Pause Init Mark (unload classes) 0.1ms\n",
             5 + i,
@@ -621,6 +871,7 @@ fn pacing_of_mixed_jvms_is_unknown() {
     }
     let log = shenandoah(&text);
     assert!(log.mixed);
+    assert_eq!(log.worst_pacing, []);
     assert_eq!(summarize(&log).pacing_ms, None);
 }
 
@@ -637,6 +888,8 @@ fn waits_of_single_threads_are_not_claimed() {
         checked.starts_with("FAIL  longest stall: not available, "),
         "{checked}"
     );
+    // JDK 17 does log how long each thread waited, all in all.
+    assert!(checked.contains("does not log single waits"), "{checked}");
     // Nobody asked for it.
     let limits = Limits {
         max_pause_ms: Some(10.0),
@@ -809,6 +1062,246 @@ fn a_jvm_killed_in_a_pause_fails() {
         };
         let checked = verdicts(&text, &limits);
         assert!(checked.starts_with("FAIL"), "{checked}");
+    }
+}
+
+/// Lines of a stop that a log with only `-Xlog:gc` has before its end.
+const STOPS: [&str; 5] = [
+    "Trigger: Handle Allocation Failure\n",
+    "Trigger (Young): Handle Allocation Failure\n",
+    "GC(20) Cannot finish degeneration, upgrading to Full GC\n",
+    "Trigger: Handle Allocation Failure\n[60.000s][info][gc] GC(20) Cancelling GC: Upgrade To Full GC\n",
+    "Trigger (Young): Handle Allocation Failure\n[60.000s][info][gc] GC(20) Degenerated GC upgrading to Full GC\n",
+];
+
+#[test]
+fn a_jvm_killed_in_a_stop_fails_without_start_lines() {
+    let limits = Limits {
+        max_pause_ms: Some(1e6),
+        ..Limits::default()
+    };
+    for stop in STOPS {
+        let killed = format!("{}[60.000s][info][gc] {stop}", healthy(20));
+        let checked = verdicts(&killed, &limits);
+        assert!(checked.starts_with("FAIL"), "{stop}{checked}");
+        assert!(checked.contains("the log ends inside "), "{stop}{checked}");
+        assert_eq!(shenandoah(&killed).unfinished[0].count, 1, "{stop}");
+        // Another JVM goes on in the same file, with the same GC ids or later ones.
+        let end = "GC(20) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms\n";
+        let next = |at: u32| {
+            let stop = stop.replace("60.0", &format!("{at}.0"));
+            format!(
+                "{}[{at}.000s][info][gc] {stop}[{at}.009s][info][gc] {end}",
+                healthy(20)
+            )
+        };
+        // Without a banner, the time alone tells the two apart.
+        for (banner, at) in [(BANNER, 60), ("", 62)] {
+            let log = shenandoah(&(killed.clone() + banner + &next(at)));
+            let unfinished: Vec<_> = log.unfinished.iter().map(|u| (u.run, u.count)).collect();
+            assert_eq!(
+                (log.runs, unfinished, log.mixed),
+                (2, vec![(1, 1)], false),
+                "{stop}"
+            );
+            assert!(!check(&summarize(&log), &limits)[0].pass, "{stop}");
+        }
+        // And the one that finished is no problem.
+        assert!(shenandoah(&next(60)).unfinished.is_empty(), "{stop}");
+        assert!(verdicts(&next(60), &limits).starts_with("PASS"), "{stop}");
+    }
+    // The first GC of a JVM without decorators.
+    let first = "Using Shenandoah\nTrigger: Handle Allocation Failure\n";
+    assert!(!check(&summarize(&log(first)), &limits)[0].pass);
+}
+
+#[test]
+fn a_file_that_ends_in_a_stop_fails_when_another_follows() {
+    let dir = std::env::temp_dir().join(format!("gcsift-stop-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let (first, second) = (dir.join("a.log"), dir.join("b.log"));
+    for stop in STOPS {
+        fs::write(
+            &first,
+            format!("{BANNER}{}[60.000s][info][gc] {stop}", healthy(20)),
+        )
+        .unwrap();
+        fs::write(&second, format!("{BANNER}{}", healthy(30))).unwrap();
+        let log = parse_files(&[first.clone(), second.clone()]).unwrap();
+        assert_eq!((log.runs, log.unfinished.len()), (2, 1), "{stop}");
+    }
+    fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn what_does_not_prove_a_stop_does_not_fail() {
+    let text = healthy(20)
+        + "[60.000s][info][gc] Failed to allocate TLAB, 22744B\n\
+           [60.000s][info][gc] Cancelling GC: Allocation Failure\n\
+           [60.001s][info][gc] GC(20) Failed to allocate 80B for evacuation\n\
+           [60.001s][info][gc] Trigger: GC request (System.gc())\n\
+           [60.001s][info][gc] Cancelling GC: Stopping VM\n";
+    assert!(shenandoah(&text).unfinished.is_empty());
+    let printed = "[60.000s][info][app] Trigger: Handle Allocation Failure\n";
+    assert!(shenandoah(&(healthy(20) + printed)).unfinished.is_empty());
+}
+
+#[test]
+fn a_stop_of_a_mixed_log_finds_its_end() {
+    for stop in STOPS {
+        let other = |at: f64, id: u64| {
+            format!("[{at:.3}s][info][gc] GC({id}) Pause Init Mark (unload classes) 0.1ms\n")
+        };
+        let text = [
+            healthy(20),
+            format!("[60.000s][info][gc] {stop}"),
+            other(5.0, 300),
+            "[60.009s][info][gc] GC(20) Pause Degenerated GC (Mark) 250M->50M(256M) 9.5ms\n".into(),
+            other(6.0, 301),
+        ]
+        .concat();
+        let log = shenandoah(&text);
+        assert_eq!((log.mixed, log.unfinished.len()), (true, 0), "{stop}");
+        let full = usize::from(stop.contains("GC(20)"));
+        assert_eq!(summarize(&log).full_gcs, full, "{stop}");
+    }
+}
+
+#[test]
+fn an_upgrade_ends_with_its_jvm() {
+    // Killed after the line, so that this GC never ends.
+    let upgraded = "[1.001s][info][gc] GC(3) Cannot finish degeneration, upgrading to Full GC\n";
+    let next = "[1.109s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms\n";
+    let start = "[1.100s][info][gc,start] GC(3) Pause Degenerated GC (Mark)\n";
+    for start in ["", start] {
+        let s = summary(&[upgraded, BANNER, start, next].concat());
+        let counts = (s.runs, s.full_gcs, s.degenerated_gcs);
+        assert_eq!(counts, (Some(2), 0, Some(1)));
+        assert_eq!(s.unfinished.len(), 1);
+    }
+}
+
+#[test]
+fn an_upgrade_belongs_to_the_pause_that_started_in_a_mixed_log() {
+    let other = "[5.000s][info][gc] GC(300) Pause Init Mark (unload classes) 0.1ms\n";
+    let text = [
+        healthy(20).as_str(),
+        "[60.000s][info][gc,start] GC(20) Pause Degenerated GC (Mark)\n",
+        other,
+        "[60.004s][info][gc] GC(20) Cancelling GC: Upgrade To Full GC\n",
+        other,
+        "[60.009s][info][gc] GC(20) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms\n",
+    ]
+    .concat();
+    let s = summary(&text);
+    assert_eq!((s.full_gcs, s.degenerated_gcs), (1, Some(0)));
+    assert!(s.unfinished.is_empty());
+}
+
+#[test]
+fn a_trigger_of_another_jvm_is_not_taken_for_the_open_pause() {
+    let s = summary(
+        "\
+[60.000s][info][gc] Trigger: Handle Allocation Failure
+[60.000s][info][gc,start] GC(20) Pause Degenerated GC (Mark)
+[5.000s][info][gc] Trigger: Handle Allocation Failure
+[60.009s][info][gc] GC(20) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms
+[5.000s][info][gc,start] GC(3) Pause Degenerated GC (Mark)
+[5.009s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms
+",
+    );
+    assert_eq!((s.degenerated_gcs, s.unfinished), (Some(2), vec![]));
+    // Two stops at once, and the first trigger belongs to the later start.
+    let s = summary(
+        "\
+[5.000s][info][gc] Trigger: Handle Allocation Failure
+[60.000s][info][gc] Trigger: Handle Allocation Failure
+[60.001s][info][gc,start] GC(20) Pause Degenerated GC (Mark)
+[5.001s][info][gc,start] GC(3) Pause Degenerated GC (Mark)
+[60.009s][info][gc] GC(20) Pause Degenerated GC (Mark) 250M->50M(256M) 8.0ms
+[5.009s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 8.0ms
+",
+    );
+    assert_eq!((s.degenerated_gcs, s.unfinished), (Some(2), vec![]));
+    let s = summary(
+        "\
+[5.000s][info][gc] Trigger: Handle Allocation Failure
+[60.000s][info][gc] Trigger: Handle Allocation Failure
+[5.001s][info][gc,start] GC(3) Pause Degenerated GC (Mark)
+[60.001s][info][gc,start] GC(20) Pause Degenerated GC (Mark)
+[5.009s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 8.0ms
+[60.009s][info][gc] GC(20) Pause Degenerated GC (Mark) 250M->50M(256M) 8.0ms
+",
+    );
+    assert_eq!((s.degenerated_gcs, s.unfinished), (Some(2), vec![]));
+}
+
+#[test]
+fn a_stop_is_only_ended_by_its_own_pause() {
+    let trigger = "[1.001s][info][gc] Trigger: Handle Allocation Failure\n";
+    let end = "[1.012s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms\n";
+    let unfinished = |text: String| shenandoah(&text).unfinished.len();
+    // Two threads can log one stop.
+    assert_eq!(unfinished([trigger, trigger, end].concat()), 0);
+    // A busy machine, on which it starts late.
+    let late = end.replace("1.012s", "1.900s");
+    assert_eq!(unfinished([trigger, &late].concat()), 0);
+    // A full GC of the next JVM, much later.
+    let full = "[5.000s][info][gc] GC(3) Pause Full 109M->53M(300M) 13.685ms\n";
+    let early = "[0.500s][info][gc] GC(0) Pause Init Mark (unload classes) 0.1ms\n";
+    assert_eq!(unfinished([trigger, early, full].concat()), 1);
+}
+
+#[test]
+fn a_large_object_found_room_only_after_memory_changed() {
+    // The cycle freed memory after the failure, so its free memory is not what the thread saw.
+    let text = healthy(3)
+        + "[30.000s][info][gc] GC(3) Pause Init Mark (unload classes) 0.1ms\n\
+           [30.001s][info][gc] Failed to allocate Shared, 5876K\n\
+           [30.002s][info][gc] GC(3) Concurrent cleanup 250M->240M(256M) 0.1ms\n\
+           [30.002s][info][gc,free] Free: 48896K, Max: 256K regular, 3072K humongous, Frag: 9%\n\
+           [30.003s][info][gc] Trigger: Handle Allocation Failure\n\
+           [30.013s][info][gc] GC(3) Pause Degenerated GC (Evacuation) 240M->50M(256M) 9.0ms\n";
+    let f = finding(&text, "1 degenerated GC");
+    assert!(f.evidence.contains("large object"), "{}", f.evidence);
+    assert!(!f.evidence.contains("one piece"), "{}", f.evidence);
+}
+
+#[test]
+fn a_jvm_that_fails_again_does_not_hide_the_first_time() {
+    let stop = "[1.001s][info][gc] GC(3) Cannot finish degeneration, upgrading to Full GC\n";
+    let end = "[1.005s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms\n";
+    // Without a banner, the clocks tell the two apart.
+    let early = "[0.500s][info][gc] GC(0) Pause Init Mark (unload classes) 0.1ms\n";
+    let again = [stop, end].concat().replace("[1.00", "[30.00");
+    let later = |lines: String, date: &str| {
+        let lines = lines
+            .lines()
+            .map(|l| format!("[2026-12-26T{date}:00.000+0000]{l}\n"));
+        lines.collect::<String>()
+    };
+    let dated = [stop, early, stop, end]
+        .concat()
+        .replacen("1.001s", "0.900s", 1);
+    let dated = later(stop.replace("1.001s", "0.900s"), "10:00")
+        + &later(dated[stop.len()..].to_string(), "10:05");
+    for text in [[stop, early, &again].concat(), dated] {
+        let s = summary(&text);
+        assert_eq!(
+            (s.runs, s.unfinished.len(), s.full_gcs),
+            (Some(2), 1, 1),
+            "{text}"
+        );
+    }
+    // JDK 25 logs this before the banner.
+    let early = "[0.005s][info][gc] Heuristics ergonomically sets -XX:-ShenandoahPacing\n";
+    for text in [
+        [stop, BANNER, end].concat(),
+        [stop, early, BANNER, end].concat(),
+        [stop, early, BANNER, stop, end].concat(),
+    ] {
+        let s = summary(&text);
+        assert_eq!((s.runs, s.unfinished.len()), (Some(2), 1), "{text}");
     }
 }
 

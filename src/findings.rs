@@ -6,10 +6,10 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::line::format_utc;
 use crate::model::{
-    Clock, Collector, EvacuationFailure, Event, Heap, Kind, Log, Period, StallTimes,
+    Clock, Collector, EvacuationFailure, Event, Heap, Kind, LargeObject, Log, Period, StallTimes,
 };
 use crate::room::{Basis, Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
-use crate::stats::Summary;
+use crate::stats::{Pacing, Summary};
 use crate::units::{count, millis, percent_down, share_of_run_time, size, span};
 
 const MIN_THROUGHPUT_PCT: f64 = 95.0;
@@ -18,6 +18,12 @@ const NEARLY_FULL_PCT: f64 = 80.0;
 const MAX_REACHING_MS: f64 = 100.0;
 const HUMONGOUS: &str = "G1 Humongous Allocation";
 const METASPACE_LAST_RESORT: &str = "Metadata GC Clear Soft References";
+const METASPACE_LIMIT: &str =
+    " The metaspace limit was reached, so OutOfMemoryError: Metaspace may follow.";
+const METASPACE_ADVICE: &str = "Raise -XX:MaxMetaspaceSize, or -XX:CompressedClassSpaceSize if \
+     the class space is what is full. If metaspace keeps growing, look for a class loader leak.";
+const LARGE_OBJECT_ADVICE: &str = "Use fewer or smaller large objects, such as long arrays, because \
+     each needs free memory in one piece. Or raise -Xmx.";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -50,6 +56,7 @@ pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
     let others = [
         after_full_gc,
         degenerated_gcs(log, s),
+        full_metaspace(log),
         lack_of_space(log),
         pinned_regions(log),
         humongous_allocations(log),
@@ -202,6 +209,10 @@ fn full_gcs_for(reason: Reason, events: &[&Event], log: &Log, s: &Summary) -> Fi
         // For that, the title says it already.
         evidence.push_str(&format!(" {}", causes(events)));
     }
+    let large_objects = large_objects(events);
+    if let Some(large_objects) = &large_objects {
+        evidence.push_str(&format!(" {large_objects}"));
+    }
     let (severity, title, advice) = match reason {
         Reason::Heap => (
             Severity::Critical,
@@ -211,6 +222,7 @@ fn full_gcs_for(reason: Reason, events: &[&Event], log: &Log, s: &Summary) -> Fi
                     "Raise -Xmx, or start marking earlier with -XX:-G1UseAdaptiveIHOP and a \
                      lower -XX:InitiatingHeapOccupancyPercent (default 45)."
                 }
+                Collector::Shenandoah if large_objects.is_some() => LARGE_OBJECT_ADVICE,
                 Collector::Shenandoah if !is_passive(log) => {
                     "Raise -Xmx. If CPU time is left, more -XX:ConcGCThreads let Shenandoah free \
                      memory before it runs out."
@@ -280,7 +292,11 @@ fn degenerated_gcs(log: &Log, s: &Summary) -> Option<Finding> {
         Level::Ordinary => Severity::Info,
     };
     let number = count(events.len(), "degenerated GC");
-    let length = format!("{}{}", length(&events), cost.evidence);
+    let mut length = format!("{}{}", length(&events), cost.evidence);
+    let large_objects = large_objects(&events);
+    if let Some(large_objects) = &large_objects {
+        length.push_str(&format!(" {large_objects}"));
+    }
     let (title, evidence, advice) = if is_passive {
         (
             format!("{number} stopped the application"),
@@ -289,6 +305,16 @@ fn degenerated_gcs(log: &Log, s: &Summary) -> Option<Finding> {
             ),
             "Passive mode always stops the application, and is meant for tests. If you set it, \
              remove -XX:ShenandoahGCMode=passive. If not, raise -Xmx.",
+        )
+    } else if large_objects.is_some() {
+        (
+            number,
+            format!(
+                "In {} of {}, the application had to wait for Shenandoah. {length}",
+                events.len(),
+                count(collections, "collection"),
+            ),
+            LARGE_OBJECT_ADVICE,
         )
     } else {
         (
@@ -313,6 +339,38 @@ fn degenerated_gcs(log: &Log, s: &Summary) -> Option<Finding> {
         title,
         evidence,
         advice: advice.to_string(),
+    })
+}
+
+/// Says that most of these GCs came for large objects, if so. Then more free memory or an earlier
+/// start of the collections helps less than for others.
+fn large_objects(events: &[&Event]) -> Option<String> {
+    let objects: Vec<LargeObject> = events.iter().filter_map(|e| e.large_object).collect();
+    let largest_kb = objects.iter().map(|object| object.size_kb).max()?;
+    if objects.len() * 2 < events.len() {
+        return None;
+    }
+    let largest = size(largest_kb);
+    let split = objects.iter().filter(|object| object.is_split).count();
+    const SPLIT: &str = "enough memory was free, but not in one piece.";
+    Some(if events.len() == 1 {
+        let split = if split > 0 {
+            format!(" At that time, {SPLIT}")
+        } else {
+            String::new()
+        };
+        format!("It came after there was no room for a large object of {largest}.{split}")
+    } else {
+        let split = if split > 0 {
+            format!(" In {split} of these cases, {SPLIT}")
+        } else {
+            String::new()
+        };
+        format!(
+            "{} of them came after there was no room for a large object, the largest of \
+             {largest}.{split}",
+            objects.len()
+        )
     })
 }
 
@@ -375,16 +433,13 @@ fn metaspace_gcs(events: &[&Event], mut evidence: String, log: &Log, s: &Summary
         };
     }
     let advice = if is_last_resort || !is_ordinary {
-        evidence.push_str(
-            " The metaspace limit was reached, so OutOfMemoryError: Metaspace may follow.",
-        );
+        evidence.push_str(METASPACE_LIMIT);
         severity = if is_last_resort || most > 1 {
             Severity::Critical
         } else {
             Severity::Warning
         };
-        "Raise -XX:MaxMetaspaceSize, or -XX:CompressedClassSpaceSize if the class space is \
-         what is full. If metaspace keeps growing, look for a class loader leak."
+        METASPACE_ADVICE
     } else if most >= MANY && !log.mixed {
         severity = severity.min(Severity::Warning);
         "Look for code that keeps loading classes, such as generated proxies or scripts, or \
@@ -1210,31 +1265,72 @@ fn relocation_stalls(log: &Log, s: &Summary) -> Option<Finding> {
 
 /// Shenandoah makes threads that allocate wait a little, so that it can free memory in time.
 fn pacing(s: &Summary) -> Option<Finding> {
-    /// As if one thread had waited for half of the time. Below this, the threads of a busy
-    /// application can have waited for a moment each without any harm.
-    const LARGE_PCT: f64 = 50.0;
-    let total_ms = s.notable_pacing_ms()?;
-    let share = s.pacing_share_pct();
-    let is_large = share.is_none_or(|share| share >= LARGE_PCT);
-    let of_run_time = share.map_or_else(String::new, |share| {
-        format!(", {}", share_of_run_time(share))
-    });
+    /// Of the run time, for a single thread. A sum over all threads is no reason to worry: many
+    /// threads of a busy application can have waited for a moment each without any harm.
+    const LARGE_PCT: f64 = 25.0;
+    let (severity, evidence) = match s.notable_pacing()? {
+        Pacing::WorstThread { ms, share_pct } => {
+            let sum = s.pacing_ms.map_or_else(String::new, |ms| {
+                format!(", all threads together at least {}", millis(ms))
+            });
+            let severity = if share_pct >= LARGE_PCT {
+                Severity::Warning
+            } else {
+                Severity::Info
+            };
+            let evidence = format!(
+                "The thread that waited longest lost {} ({}){sum}.",
+                share_of_run_time(share_pct),
+                millis(ms)
+            );
+            (severity, evidence)
+        }
+        Pacing::AllThreads { ms, share_pct } => {
+            let share = share_pct.map_or_else(String::new, |share| {
+                format!(", {}", share_of_run_time(share))
+            });
+            let evidence = format!(
+                "They waited at least {} in total{share}. This adds up all threads, and the log \
+                 does not say how long any single one waited.",
+                millis(ms)
+            );
+            (Severity::Info, evidence)
+        }
+    };
     Some(Finding {
-        severity: if is_large {
-            Severity::Warning
-        } else {
-            Severity::Info
-        },
+        severity,
         title: "Pacing slowed down threads that allocate".to_string(),
         evidence: format!(
-            "They waited at least {} in total{of_run_time}. This adds up all threads, so with many \
-             of them each waited less. It is not in the pauses or the throughput, so these \
-             can look better than the application ran.",
-            millis(total_ms)
+            "{evidence} It is not in the pauses or the throughput, so these can look better than \
+             the application ran."
         ),
-        advice: "Shenandoah does this to free memory before it runs out. Raise -Xmx, or allocate \
-                 less. If CPU time is left, more -XX:ConcGCThreads free memory faster."
-            .to_string(),
+        advice: if severity == Severity::Info {
+            "Shenandoah does this to free memory before it runs out. If the application is too \
+             slow, raise -Xmx, or allocate less."
+        } else {
+            "Shenandoah does this to free memory before it runs out. Raise -Xmx, or allocate \
+             less. If CPU time is left, more -XX:ConcGCThreads free memory faster."
+        }
+        .to_string(),
+    })
+}
+
+/// Collections of ZGC and Shenandoah that are the last attempt before the JVM gives up. Those that
+/// come while metaspace grows are normal.
+fn full_metaspace(log: &Log) -> Option<Finding> {
+    let is_last_resort = |e: &&Event| {
+        matches!(e.kind, Kind::Concurrent | Kind::Degenerated)
+            && e.cause.as_deref() == Some(METASPACE_LAST_RESORT)
+    };
+    let number = log.events.iter().filter(is_last_resort).count();
+    (number > 0).then(|| Finding {
+        severity: Severity::Critical,
+        title: format!("{} to free metaspace", count(number, "collection")),
+        evidence: format!(
+            "{} did this as a last resort.{METASPACE_LIMIT}",
+            log.collector
+        ),
+        advice: METASPACE_ADVICE.to_string(),
     })
 }
 

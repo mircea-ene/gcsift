@@ -2,11 +2,18 @@
 //! GCToolKit does not read them.
 
 use super::{CollectorParser, count_unread, parse_kb, read_timed, split_group, split_heap};
-use crate::line::{Line, parse_digits};
-use crate::model::{Event, Kind, Log};
+use crate::line::{Line, parse_decimal, parse_digits};
+use crate::model::{Event, Heap, Kind, LargeObject, Log, WorstPacing};
+
+use std::collections::HashMap;
+use std::collections::hash_map::{DefaultHasher, Entry};
+use std::hash::{Hash, Hasher};
 
 const DEGENERATED: &str = "Pause Degenerated GC";
 const CLEANUP: &str = "Concurrent cleanup";
+const ALLOCATION_FAILURE: &str = "Handle Allocation Failure";
+/// The trigger of JDK 25 for a full GC that it has no name for.
+const NAMELESS: &str = "GC request (unknown GCCause)";
 
 /// Steps of a cycle that stop the application. In JDK 25, `Final Roots` is one beside it.
 pub(super) const STEPS: [&str; 5] = [
@@ -66,6 +73,13 @@ pub(crate) fn is_trigger(msg: &str) -> bool {
     split_trigger(msg).is_some()
 }
 
+/// Whether this says that the application stops now: in logs, only a degenerated or a full GC came
+/// next. That memory ran out or that a cycle was cancelled does not say so, because the cycle may
+/// still finish.
+pub(crate) fn announces_stop(msg: &str) -> bool {
+    split_trigger(msg) == Some(ALLOCATION_FAILURE)
+}
+
 /// Why a collection started.
 #[derive(Clone)]
 struct Cause {
@@ -80,7 +94,7 @@ impl Cause {
             name: name.to_string(),
             is_need: true,
         };
-        if trigger == "Handle Allocation Failure" {
+        if trigger == ALLOCATION_FAILURE {
             return need("Allocation Failure");
         }
         if trigger.starts_with("Metadata GC Threshold") {
@@ -136,6 +150,140 @@ pub(super) struct ShenandoahParser {
     /// Memory in use after the last event with a heap.
     left_kb: Option<u64>,
     pacing: Pacing,
+    failures: Failures,
+}
+
+/// What the log says about allocations that failed.
+#[derive(Default)]
+struct Failures {
+    region_kb: Option<u64>,
+    /// The latest one.
+    latest: Option<Failure>,
+    /// The one that the next degenerated or full GC is for.
+    handled: Option<Failure>,
+    /// Whether a trigger named no failure, which can come right after it from another thread.
+    is_awaited: bool,
+    /// The one that the event before was for.
+    before: Option<Failure>,
+}
+
+#[derive(Clone, Copy)]
+struct Failure {
+    size_kb: u64,
+    free: Free,
+}
+
+/// The free memory that an allocation did not find.
+#[derive(Clone, Copy)]
+enum Free {
+    /// The log may still tell.
+    Unknown,
+    Known {
+        all_kb: u64,
+        largest_kb: u64,
+    },
+    /// The log did not tell until the GC began, as with `-Xlog:gc`.
+    Unlogged,
+    /// Memory was freed or taken before the log told.
+    Lost,
+}
+
+impl Failures {
+    /// Reads lines without a GC id.
+    fn line(&mut self, msg: &str) {
+        if let Some(trigger) = split_trigger(msg) {
+            self.handled = match trigger {
+                ALLOCATION_FAILURE => self.latest.take(),
+                // The object that had no room did not get it from the GC before.
+                NAMELESS => self.before.map(|failure| Failure {
+                    free: Free::Lost,
+                    ..failure
+                }),
+                _ => None,
+            };
+            self.is_awaited = trigger == ALLOCATION_FAILURE && self.handled.is_none();
+        } else if let Some(size) = msg.strip_prefix("Heap Region Size: ") {
+            self.region_kb = parse_kb(size);
+        } else if let Some(size) = msg.strip_prefix("Failed to allocate ") {
+            // Others are for small objects, which need little room.
+            self.latest = size
+                .strip_prefix("Shared, ")
+                .and_then(parse_kb)
+                .map(|size_kb| Failure {
+                    size_kb,
+                    free: Free::Unknown,
+                });
+            if std::mem::take(&mut self.is_awaited) {
+                self.handled = self.latest.take();
+            }
+        } else if let Some(failure) = self.handled.as_mut().or(self.latest.as_mut())
+            && matches!(failure.free, Free::Unknown)
+            && let Some((all_kb, largest_kb)) = free_memory(msg)
+        {
+            failure.free = Free::Known { all_kb, largest_kb };
+        }
+    }
+
+    /// Notes that a GC goes on, so that the log tells of its own changes from now on.
+    fn collecting(&mut self) {
+        self.is_awaited = false;
+        if let Some(failure) = &mut self.handled
+            && matches!(failure.free, Free::Unknown)
+        {
+            failure.free = Free::Unlogged;
+        }
+    }
+
+    /// The large object that this degenerated or full GC came for.
+    fn take(&mut self, heap: Option<Heap>) -> Option<LargeObject> {
+        /// The smallest region, and how many a heap has at most.
+        const MIN_REGION_KB: u64 = 256;
+        const MAX_REGIONS: u64 = 2048;
+        let failure = self.handled.take();
+        self.before = failure;
+        let Failure { size_kb, free } = failure?;
+        let total_kb = heap.and_then(|heap| heap.total_kb);
+        let region_kb = self.region_kb.unwrap_or_else(|| {
+            total_kb.map_or(MIN_REGION_KB, |kb| (kb / MAX_REGIONS).max(MIN_REGION_KB))
+        });
+        let is_split = match free {
+            Free::Known { all_kb, .. } if all_kb < size_kb => return None,
+            Free::Known { largest_kb, .. } => largest_kb < size_kb,
+            _ => {
+                let used_kb = heap.map(|heap| heap.before_kb);
+                let free_kb = total_kb
+                    .zip(used_kb)
+                    .map(|(all, used)| all.saturating_sub(used));
+                if free_kb.is_some_and(|free_kb| free_kb < size_kb)
+                    && matches!(free, Free::Unlogged)
+                {
+                    return None;
+                }
+                false
+            }
+        };
+        (size_kb >= region_kb).then_some(LargeObject { size_kb, is_split })
+    }
+
+    /// Notes that the memory in use changed.
+    fn changed(&mut self) {
+        self.before = None;
+        if let Some(failure) = &mut self.latest
+            && matches!(failure.free, Free::Unknown)
+        {
+            failure.free = Free::Lost;
+        }
+    }
+}
+
+/// All free memory and its largest piece, from
+/// `Free: 48896K, Max: 256K regular, 3072K humongous, Frag: ...`.
+fn free_memory(msg: &str) -> Option<(u64, u64)> {
+    let (all, rest) = msg.strip_prefix("Free: ")?.split_once(", Max: ")?;
+    let (regular, rest) = rest.split_once(" regular, ")?;
+    let (humongous, _) = rest.split_once(" humongous")?;
+    let largest_kb = parse_kb(regular)?.max(parse_kb(humongous)?);
+    Some((parse_kb(all)?, largest_kb))
 }
 
 /// Reads how long threads were slowed down. After each cycle, JDK 17 logs the time since the one
@@ -147,6 +295,82 @@ struct Pacing {
     /// The time in the first row of a log that begins later than the JVM. It counts only if a table
     /// shows that it is that of one cycle.
     doubtful_us: u64,
+    threads: Threads,
+}
+
+/// How long each thread was slowed down, by the tables of JDK 17.
+#[derive(Default)]
+struct Threads {
+    /// By the hash of the name, so that long names take no memory.
+    total_ms: HashMap<u64, f64>,
+    /// The rows of the table that is being read, until its sums come.
+    table: Option<HashMap<u64, f64>>,
+    worst_ms: f64,
+    period_ms: f64,
+}
+
+impl Threads {
+    /// Reads a row such as `   15 of    28 ms ( 51.9%): Thread-0`.
+    fn row(&mut self, msg: &str, out: &mut Log) {
+        /// How many threads are followed. An application can have new ones in each cycle, and those
+        /// that waited longest are kept.
+        const MAX_THREADS: usize = 4096;
+        let Some(table) = &mut self.table else {
+            return;
+        };
+        let Some((period_ms, pct, name)) = thread_row(msg) else {
+            return;
+        };
+        if name != "<total>" {
+            // It is rounded less than the milliseconds.
+            let ms = period_ms * pct / 100.0;
+            let mut hasher = DefaultHasher::new();
+            name.hash(&mut hasher);
+            let is_full = table.len() == 2 * MAX_THREADS;
+            match table.entry(hasher.finish()) {
+                // Threads can have the same name. How long the one that waited least did is sure.
+                Entry::Occupied(mut known) => *known.get_mut() = known.get().min(ms),
+                Entry::Vacant(new) if !is_full => {
+                    new.insert(ms);
+                }
+                Entry::Vacant(_) => {}
+            }
+            return;
+        }
+        self.period_ms += period_ms;
+        for (name, ms) in self.table.take().unwrap_or_default() {
+            let total_ms = self.total_ms.entry(name).or_default();
+            *total_ms += ms;
+            self.worst_ms = self.worst_ms.max(*total_ms);
+        }
+        if self.total_ms.len() > 2 * MAX_THREADS {
+            let mut all: Vec<(u64, f64)> = self.total_ms.drain().collect();
+            all.select_nth_unstable_by(MAX_THREADS, |a, b| b.1.total_cmp(&a.1));
+            all.truncate(MAX_THREADS);
+            self.total_ms.extend(all);
+        }
+        let worst = WorstPacing {
+            run: out.runs,
+            ms: self.worst_ms,
+            period_ms: self.period_ms,
+        };
+        match out.worst_pacing.last_mut() {
+            Some(known) if known.run == worst.run => *known = worst,
+            _ => out.worst_pacing.push(worst),
+        }
+    }
+}
+
+/// The length of the period, the share of it that the thread waited, and the name.
+fn thread_row(msg: &str) -> Option<(f64, f64, &str)> {
+    let (_, rest) = msg.split_once(" of ")?;
+    let (period_ms, rest) = rest.split_once(" ms (")?;
+    let (pct, name) = rest.split_once("%): ")?;
+    Some((
+        parse_decimal(period_ms.trim_start())?,
+        parse_decimal(pct.trim_start())?,
+        name,
+    ))
 }
 
 impl Pacing {
@@ -155,6 +379,7 @@ impl Pacing {
     fn row(&mut self, msg: &str, is_whole: bool, out: &mut Log) {
         let us = if msg == "Allocation pacing accrued:" {
             self.last_us = Some(0);
+            self.threads.table = Some(HashMap::new());
             std::mem::take(&mut self.doubtful_us)
         } else if let Some(us) = msg
             .strip_prefix("Pacing ")
@@ -164,6 +389,7 @@ impl Pacing {
             self.doubtful_us = if last_us.is_none() { us } else { 0 };
             us.saturating_sub(last_us.unwrap_or(us))
         } else {
+            self.threads.row(msg, out);
             return;
         };
         *out.pacing_ms.get_or_insert(0.0) += us as f64 / 1000.0;
@@ -227,6 +453,12 @@ impl ShenandoahParser {
         if let Some(heap) = heap {
             self.left_kb = Some(heap.after_kb);
         }
+        let large_object = if matches!(kind, Kind::Full | Kind::Degenerated) {
+            self.failures.take(heap)
+        } else {
+            self.failures.changed();
+            None
+        };
         let cycle = self.cycle(id);
         let must_be_need = matches!(kind, Kind::Full | Kind::Degenerated);
         let cause = cycle
@@ -270,6 +502,7 @@ impl ShenandoahParser {
             old_generation: None,
             evacuation_failure: None,
             allocated_kb,
+            large_object,
         });
     }
 }
@@ -277,13 +510,15 @@ impl ShenandoahParser {
 impl CollectorParser for ShenandoahParser {
     fn line(&mut self, l: &Line, out: &mut Log) {
         let Some(id) = l.gc_id else {
+            self.failures.line(l.msg);
             if let Some(trigger) = split_trigger(l.msg) {
-                self.trigger = Some(Cause::of(trigger));
+                self.trigger = (trigger != NAMELESS).then(|| Cause::of(trigger));
             } else {
                 self.pacing.row(l.msg, self.is_whole, out);
             }
             return;
         };
+        self.failures.collecting();
         let cycle = self.cycle(id);
         if let Some(garbage_kb) = garbage_kb(l.msg) {
             let known = cycle.garbage_kb.get_or_insert(0);
@@ -314,4 +549,28 @@ fn are_groups(text: &str) -> bool {
         rest = after;
     }
     rest.is_empty()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn new_threads_do_not_fill_the_memory() {
+        let mut threads = Threads::default();
+        let mut out = crate::parse::parse(
+            b"[0.1s][info][gc] Using Shenandoah\n[0.2s][info][gc] GC(0) Pause Init Mark 0.1ms\n"
+                .as_slice(),
+        )
+        .unwrap();
+        for id in 0..30 {
+            threads.table = Some(HashMap::new());
+            for n in 0..9000 {
+                threads.row(&format!("5 of 10 ms ( 50.0%): t{id}-{n}"), &mut out);
+            }
+            threads.row("99 of 10 ms (990.0%): <total>", &mut out);
+        }
+        assert!(threads.total_ms.len() <= 16384);
+        assert_eq!(out.worst_pacing.len(), 1);
+    }
 }

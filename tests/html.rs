@@ -119,6 +119,7 @@ fn event(i: usize, ms: f64) -> Event {
         old_generation: None,
         evacuation_failure: None,
         allocated_kb: None,
+        large_object: None,
     }
 }
 
@@ -133,6 +134,7 @@ fn log_of(events: Vec<Event>) -> Log {
         events,
         stalls: Stalls::default(),
         pacing_ms: None,
+        worst_pacing: Vec::new(),
         safepoints: Vec::new(),
         unrecognized: 0,
         unread_pauses: 0,

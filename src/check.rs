@@ -4,7 +4,7 @@ use std::borrow::Cow;
 
 use crate::collector::{can_stall, has_full_gcs, hides_stalls};
 use crate::report::NEEDS_UPTIME;
-use crate::stats::Summary;
+use crate::stats::{Pacing, Summary};
 use crate::units::{count, millis, percent_down, share_of_run_time};
 
 const MAX_PAUSE: &str = "max pause";
@@ -18,7 +18,7 @@ const THROUGHPUT: &str = "throughput";
 const NO_GC: &str = "no GC in this log";
 const NO_PAUSES: &str = "the log has no pause data, -Xlog:gc* adds it";
 const NO_STALLS: &str = "the log does not show stalls, -Xlog:gc* adds them";
-const HIDDEN_STALLS: &str = "this collector does not log how long single threads wait";
+const HIDDEN_STALLS: &str = "this collector does not log single waits";
 const NO_STALL_LIMIT: &str = "not checked without --max-stall, --max-pause or --p99";
 const TOO_SHORT: &str = "the log covers too little time to measure it";
 
@@ -111,8 +111,13 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
         pass: false,
         reason: None,
     });
-    let pacing = s.notable_pacing_ms().map(|ms| {
-        let share = s.pacing_share_pct();
+    let pacing = s.notable_pacing().map(|pacing| {
+        let (ms, whose, share) = match pacing {
+            Pacing::WorstThread { ms, share_pct } => {
+                (ms, "for the thread that waited longest", Some(share_pct))
+            }
+            Pacing::AllThreads { ms, share_pct } => (ms, "added up over all threads", share_pct),
+        };
         let share = share.map_or_else(String::new, |share| {
             format!(" ({})", share_of_run_time(share))
         });
@@ -122,7 +127,7 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
             actual: Some(ms),
             pass: true,
             reason: Some(Cow::from(format!(
-                "added up over all threads{share}, not in the pauses or the throughput"
+                "{whose}{share}, not in the pauses or the throughput"
             ))),
         }
     });

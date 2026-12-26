@@ -1342,3 +1342,21 @@ fn stalls_at_the_start_of_a_file_belong_to_the_jvm_before_it() {
     assert_eq!(log.runs, 2);
     close(log.wall_s.unwrap(), 10.0 + 10.0);
 }
+
+#[test]
+fn a_full_metaspace_is_reported_and_growth_is_not() {
+    let of = |cause: &str| {
+        let line = |id: usize| {
+            format!(
+                "[{id}.100s][info][gc] GC({id}) Major Collection ({cause}) 9M(4%)->8M(3%) 0.01s\n"
+            )
+        };
+        (1..4).map(line).collect::<String>()
+    };
+    let full = findings(&of("Metadata GC Clear Soft References"));
+    assert_eq!(full.len(), 1, "{full:?}");
+    assert_eq!(full[0].severity, Severity::Critical);
+    assert_eq!(full[0].title, "3 collections to free metaspace");
+    assert!(full[0].evidence.starts_with("ZGC "), "{}", full[0].evidence);
+    assert_eq!(findings(&of("Metadata GC Threshold")), []);
+}

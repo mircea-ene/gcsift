@@ -64,9 +64,10 @@ struct ReportArgs {
 /// with NOTE tells of stalls and does not change the exit code. ZGC has no full GCs, so
 /// --max-full-gcs always passes for it, unless a part of the log cannot be read.
 ///
-/// Shenandoah slows down threads that allocate (pacing). A log has only the sum over all threads,
-/// which is not in the pauses or the throughput. A line that begins with NOTE tells of it if it is
-/// large. No limit covers it, and --max-stall fails, because the log does not have single waits.
+/// Shenandoah slows down threads that allocate (pacing), which is not in the pauses or the
+/// throughput. A line that begins with NOTE tells of it if it is large, for the thread that waited
+/// longest, or for all threads together if the log has only that, as with JDK 25. No limit covers
+/// it, and --max-stall fails, because the log does not have single waits.
 /// Its degenerated GCs count as pauses, and as full GCs only if they became one.
 ///
 /// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial, ZGC or Shenandoah. Does

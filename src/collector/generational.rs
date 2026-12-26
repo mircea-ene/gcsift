@@ -167,5 +167,6 @@ fn event(l: &Line, text: &str, duration_ms: f64, run: u32) -> Option<Event> {
         old_generation: None,
         evacuation_failure: None,
         allocated_kb: None,
+        large_object: None,
     })
 }

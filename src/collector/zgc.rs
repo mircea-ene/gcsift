@@ -161,6 +161,7 @@ impl ZgcParser {
                 old_generation: None,
                 evacuation_failure: None,
                 allocated_kb,
+                large_object: None,
             });
         } else if rest.contains("->") && l.msg.ends_with([')', 's']) {
             count_unread(out, l.msg);
@@ -207,6 +208,7 @@ impl CollectorParser for ZgcParser {
             old_generation: None,
             evacuation_failure: None,
             allocated_kb: None,
+            large_object: None,
         });
     }
 }

@@ -92,6 +92,7 @@ impl CollectorParser for G1Parser {
                 rule.evacuation_failure
             },
             allocated_kb: None,
+            large_object: None,
         });
     }
 }
