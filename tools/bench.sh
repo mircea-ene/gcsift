@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Measures how long gcsift takes for a large log, and how much memory it needs.
 #
-# Usage: [GCVIEWER_CLASSES=<dir>] tools/bench.sh [G1|Z|Shenandoah]
+# Usage: [GCVIEWER_CLASSES=<dir>] [GCTOOLKIT_JARS=<dir>] tools/bench.sh [G1|Z|Shenandoah]
 #
 # Needs cargo and a JDK, as `java` and `javac`. On Linux also GNU time, as /usr/bin/time. Takes some
 # minutes and about 1 GB of disk space in a temporary directory, which it removes. Apart from that,
@@ -15,7 +15,9 @@
 #   SIZE_MB           size of the log, default 300
 #   RUNS              how many runs of each command count, default 5
 #   GCVIEWER_CLASSES  directory with compiled GCViewer classes, to measure GCViewer too
-#   GCVIEWER_HEAP     -Xmx for GCViewer, default 1g
+#   GCTOOLKIT_JARS    directory with the jars of GCToolKit (api, parser, vertx) and of all that they
+#                     need, to measure GCToolKit too, with GcToolKitPauses.java and only for G1
+#   JAVA_HEAP         -Xmx for GCViewer and GCToolKit, default 1g
 set -euo pipefail
 export LC_ALL=C
 
@@ -23,19 +25,25 @@ root=$(cd "$(dirname "$0")/.." && pwd)
 collector=${1:-G1}
 size_mb=${SIZE_MB:-300}
 runs=${RUNS:-5}
-heap=${GCVIEWER_HEAP:-1g}
+heap=${JAVA_HEAP:-1g}
 case $collector in
 G1) churn=(5000 21000 3000) ;;
 Z) churn=(5000 9000 0) ;;
 Shenandoah) churn=(5000 17000 300) ;;
 *)
-    echo "usage: [GCVIEWER_CLASSES=<dir>] $0 [G1|Z|Shenandoah]" >&2
+    echo "usage: [GCVIEWER_CLASSES=<dir>] [GCTOOLKIT_JARS=<dir>] $0 [G1|Z|Shenandoah]" >&2
     exit 2
     ;;
 esac
 if [ -n "${GCVIEWER_CLASSES:-}" ] && [ ! -d "$GCVIEWER_CLASSES/com/tagtraum" ]; then
     echo "$0: no compiled GCViewer classes in $GCVIEWER_CLASSES" >&2
     exit 2
+fi
+if [ -n "${GCTOOLKIT_JARS:-}" ]; then
+    if [ "$collector" != G1 ] || ! ls "$GCTOOLKIT_JARS"/gctoolkit-api-*.jar >/dev/null 2>&1; then
+        echo "$0: GCToolKit needs G1, and its jars in $GCTOOLKIT_JARS" >&2
+        exit 2
+    fi
 fi
 if [ ! -x /usr/bin/time ]; then
     echo "$0 needs /usr/bin/time" >&2
@@ -151,4 +159,11 @@ if [ -n "${GCVIEWER_CLASSES:-}" ]; then
         echo "GCViewer wrote no summary" >&2
         exit 1
     fi
+fi
+if [ -n "${GCTOOLKIT_JARS:-}" ]; then
+    # It is a library, so this measures a small program that only sums up the pauses.
+    javac -p "$GCTOOLKIT_JARS" --add-modules com.microsoft.gctoolkit.api -d "$tmp" "$root/tools/GcToolKitPauses.java"
+    gctoolkit=(java "-Xmx$heap" -p "$GCTOOLKIT_JARS" --add-modules ALL-MODULE-PATH -cp "$tmp" GcToolKitPauses "$tmp/gc.log")
+    measure "GCToolKit, -Xmx$heap" "${gctoolkit[@]}"
+    echo "GCToolKit found: $("${gctoolkit[@]}" 2>/dev/null)"
 fi

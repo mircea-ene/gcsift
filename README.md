@@ -4,6 +4,8 @@
 
 gcsift reads the garbage collection log of a JVM and says whether GC caused a problem, which events did it, and what to try. It can also fail a build when a log breaks your limits, and compare two logs from before and after a change. It is for Java developers who have a log from JDK 9 or later and want an answer in the terminal. It runs on your machine, needs no JVM, and does not use the network.
 
+It reads a log of 319 MB in 1.25 s with 69 MB of memory. GCViewer needs 8.60 s and 1113 MB for the same log, see [Benchmark](#benchmark).
+
 <img src="docs/report.png" width="720" alt="The HTML report of gcsift: findings with advice, sorted by severity, above a chart of all pauses over time">
 
 The same log in the terminal:
@@ -184,19 +186,28 @@ Other versions from JDK 9 on use the same log format with small differences. gcs
 
 ## Benchmark
 
-A G1 log of 306 MB with 2.8 million lines, median of 5 runs after a first one that does not count. The log is one real run of 5 s, repeated about 20 times with rising times and GC ids:
+gcsift against [GCViewer](https://github.com/chewiebug/GCViewer) and Microsoft's [GCToolKit](https://github.com/microsoft/gctoolkit), on the same G1 log of 319 MB with 2.9 million lines and 199,254 pauses:
 
-| | Time | Peak memory |
-|---|---|---|
-| `gcsift report` | 1.23 s | 66 MB |
-| `gcsift report --format html` | 1.26 s | 71 MB |
-| `gcsift check` | 1.23 s | 64 MB |
-| GCViewer, `-Xmx1g`, summary only | 8.77 s | 1116 MB |
+| | Time | Peak memory | gcsift is |
+|---|---|---|---|
+| **`gcsift report`** | **1.25 s** | **69 MB** | |
+| GCViewer, summary only | 8.60 s | 1113 MB | 6.9 times faster, with 1/16 of the memory |
+| GCToolKit, pauses only | 23.10 s | 1243 MB | 18 times faster, with 1/18 of the memory |
 
-Machine: Apple M2 Max, 96 GB of memory, macOS 27.2.1, Temurin 17.0.7. Versions: gcsift 0.1.0, and GCViewer 1.38-SNAPSHOT built from commit `fe447ec`. The log had just been written, so it was in the disk cache. With `-Xmx512m`, GCViewer took 9.06 s and 641 MB for a log of 321 MB, made in the same way. It is also a program with a window, and can export one line for each event. To repeat this:
+`gcsift report --format html` took 1.27 s and 75 MB, `gcsift check` 1.24 s and 69 MB.
+
+What to know about these numbers:
+
+- Each is the median of 5 runs, after a first one that does not count. The time includes the start of the JVM. The log is one real run of 5 s, repeated about 20 times with rising times and GC ids, and was in the disk cache.
+- Both Java programs ran with `-Xmx1g`. More memory does not make GCToolKit faster: with `-Xmx4g` it took 22.11 s and 2801 MB for a log of 313 MB. GCViewer also works with less: with `-Xmx512m` it took 9.06 s and 641 MB for a log of 321 MB.
+- The programs do not do the same work. GCViewer also has a window, and can export one line for each event. GCToolKit is a library for writing your own analysis, so this measures [a small program](tools/GcToolKitPauses.java) that only counts and sums up the pauses, with its log messages turned off. gcsift does its full report, with findings and advice.
+- GCToolKit found 161,766 pauses. In a smaller log of the same kind, the difference was exactly the `Pause Cleanup` lines, which it leaves out.
+- Machine: Apple M2 Max, 96 GB of memory, macOS 27.2.1, Temurin 17.0.7. Versions: gcsift 0.1.0, GCViewer 1.38-SNAPSHOT built from commit `fe447ec`, and GCToolKit 3.7.0 with Vert.x 4.5.14.
+
+To repeat this, with a directory that holds the jars of GCToolKit and of everything it needs:
 
 ```sh
-GCVIEWER_CLASSES=/path/to/gcviewer/target/classes tools/bench.sh
+GCVIEWER_CLASSES=/path/to/gcviewer/target/classes GCTOOLKIT_JARS=/path/to/jars tools/bench.sh
 ```
 
 ## How the numbers are defined
