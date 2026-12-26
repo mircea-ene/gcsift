@@ -764,7 +764,13 @@ fn an_old_generation_that_cannot_grow_and_stays_full_is_reported() {
             let f = full_old(&found);
             assert_eq!(f.map(|f| f.severity), severity, "{left} {max:?}");
             if let Some(f) = f {
-                has(&f.evidence, &["200 MB"]);
+                // Only the second case shows the limit.
+                let limit = if max.is_some() {
+                    "about"
+                } else {
+                    "of its 200 MB"
+                };
+                has(&f.evidence, &[limit]);
                 has(&f.advice, &["-Xmx", "leak"]);
                 let texts = found.iter().map(|f| f.advice.as_str()).collect::<String>();
                 assert!(!texts.contains("Nothing to do"), "{texts}");
@@ -917,4 +923,134 @@ fn little_evidence_is_not_critical() {
             assert_eq!(f.severity, Severity::Warning, "{f:#?}");
         }
     }
+}
+
+/// A Parallel log with a full GC every 100 s: its cause, what it leaves in the old generation and
+/// the capacity of that, in kilobytes. The young generation has 31 MB and 8 MB for each survivor
+/// space.
+fn full_gcs_of_parallel(max_heap: Option<&str>, full_gcs: &[(&str, u32, u32)]) -> Vec<Finding> {
+    let mut text = "[0.000s][info][gc] Using Parallel\n".to_string();
+    if let Some(max) = max_heap {
+        text += &format!("[0.000s][info][gc,init] Heap Max Capacity: {max}\n");
+    }
+    for (id, (cause, after, capacity)) in full_gcs.iter().enumerate() {
+        let at = (id + 1) * 100;
+        let (after_mb, total) = ((after + 1023) >> 10, (capacity >> 10) + 31);
+        text += &format!(
+            "[{at}.000s][info][gc,heap] GC({id}) PSYoungGen: 9K(31744K)->0K(31744K) Eden: \
+             9K(23040K)->0K(23040K) From: 0K(8704K)->0K(8704K)\n\
+             [{at}.000s][info][gc,heap] GC({id}) ParOldGen: 9K({capacity}K)->{after}K({capacity}K)\n\
+             [{at}.000s][info][gc] GC({id}) Pause Full ({cause}) \
+             {total}M->{after_mb}M({total}M) 9.000ms\n"
+        );
+    }
+    findings_of(&text)
+}
+
+const NO_ROOM: &str = "Allocation Failure";
+
+#[test]
+fn an_old_generation_that_did_not_grow_for_a_full_gc_has_its_limit() {
+    // From a leak with -Xmx200m, where the young generation had shrunk. What the heap can still
+    // grow by is only for that.
+    let found = full_gcs_of_parallel(Some("200M"), &[(NO_ROOM, 136_694, 136_704); 5]);
+    let f = full_old(&found).expect("a finding");
+    assert_eq!(f.severity, Severity::Critical);
+    has(&f.evidence, &["133.5 MB of its 133.5 MB", "100.0%"]);
+    assert!(!f.evidence.contains("161"), "{}", f.evidence);
+}
+
+#[test]
+fn an_old_generation_that_nothing_asked_to_grow_is_not_full() {
+    // From JDK 25 with -Xms64m -Xmx1g: the size is what happened to be in use at a System.gc().
+    for cause in ["System.gc()", "Metadata GC Threshold", "Diagnostic Command"] {
+        for max in [Some("1G"), None] {
+            let requested = (cause, 61_439, 61_440);
+            assert_eq!(
+                full_old(&full_gcs_of_parallel(max, &[requested; 5])),
+                None,
+                "{cause}"
+            );
+            let mixed = [requested, (NO_ROOM, 61_439, 61_440), requested];
+            assert_eq!(
+                full_old(&full_gcs_of_parallel(max, &mixed)),
+                None,
+                "{cause}"
+            );
+        }
+    }
+    // One that did grow in the end.
+    let grown = [
+        (NO_ROOM, 61_439, 61_440),
+        (NO_ROOM, 61_439, 61_440),
+        (NO_ROOM, 61_439, 122_880),
+    ];
+    assert_eq!(full_old(&full_gcs_of_parallel(Some("1G"), &grown)), None);
+}
+
+#[test]
+fn an_estimated_limit_is_not_stated_as_a_size() {
+    let found = full_gcs_of_parallel(Some("200M"), &[(NO_ROOM, 136_694, 136_704)]);
+    let f = full_old(&found).expect("a finding");
+    has(
+        &f.evidence,
+        &["133.5 MB", "about 82.9% of what it can have"],
+    );
+    assert!(!f.evidence.contains("MB of"), "{}", f.evidence);
+}
+
+#[test]
+fn full_gcs_of_an_old_generation_with_room_are_a_note() {
+    // From a healthy service with -Xms300m -Xmx300m on JDK 25.
+    let full = (NO_ROOM, 134_548, 207_872);
+    for max in [Some("304M"), None] {
+        let f = only(full_gcs_of_parallel(max, &[full; 22]));
+        assert_eq!(f.severity, Severity::Info);
+        has(&f.title, &["22 full GCs in 22 collections"]);
+        has(&f.evidence, &["64.7% full", "22 came in a row"]);
+        has(&f.advice, &["next young GC", "-Xmx", "Nothing to do"]);
+        for guess in ["probably", "leak", "too large"] {
+            assert!(!f.advice.contains(guess), "{}", f.advice);
+        }
+    }
+}
+
+#[test]
+fn time_limits_still_hold_for_an_old_generation_with_room() {
+    let line = |id: u32, ms: u32| {
+        format!(
+            "[{id}00.000s][info][gc,heap] GC({id}) ParOldGen: 9K(200K)->130K(200K)\n\
+             [{id}00.000s][info][gc] GC({id}) Pause Full (Allocation Failure) \
+             1M->1M(9M) {ms}.000ms\n"
+        )
+    };
+    for (ms, severity, title) in [
+        (900, Severity::Info, "in 6 collections"),
+        (1000, Severity::Warning, "the longest 1.000 s"),
+        (6000, Severity::Warning, "much time"),
+    ] {
+        let lines: String = (1..=6).map(|id| line(id, ms)).collect();
+        let found = findings_of(&format!("[0.000s][info][gc] Using Parallel\n{lines}"));
+        let f = found.iter().find(|f| f.title.contains("full GC")).unwrap();
+        assert_eq!(f.severity, severity, "{ms}");
+        has(&f.title, &[title]);
+    }
+}
+
+#[test]
+fn without_the_old_generation_all_reasons_for_full_gcs_in_a_row_are_named() {
+    let full = "Full (Allocation Failure) 207M->131M(291M) 10.000ms";
+    let pauses: Vec<_> = (1..=22).map(|at| (f64::from(at), full)).collect();
+    let f = only(generational_findings("304M", &pauses));
+    assert_eq!(f.severity, Severity::Warning);
+    has(
+        &f.advice,
+        &[
+            "is full",
+            "too large for the young one",
+            "next young GC",
+            "-Xmx",
+            "leak",
+        ],
+    );
 }

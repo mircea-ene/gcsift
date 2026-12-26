@@ -10,6 +10,8 @@ use crate::stats::Summary;
 use crate::units::{count, millis, percent_down, size, span};
 
 const MIN_THROUGHPUT_PCT: f64 = 95.0;
+/// Of the old generation, after a full GC.
+const NEARLY_FULL_PCT: f64 = 80.0;
 const MAX_REACHING_MS: f64 = 100.0;
 const HUMONGOUS: &str = "G1 Humongous Allocation";
 const METASPACE_LAST_RESORT: &str = "Metadata GC Clear Soft References";
@@ -396,6 +398,20 @@ fn old_collections(events: &[&Event], log: &Log, s: &Summary, known: Known) -> F
     }
     let collections = log.events.iter().filter(|e| is_collection(e)).count();
     let are_most = s.throughput_pct.is_none() && !is_one && events.len() * 2 >= collections;
+    let is_row = (row >= PILE_UP || are_most) && !known.is_nearly_full;
+    // How full the last of them left the old generation, if that is no reason for the next one.
+    let has_room = events
+        .last()
+        .and_then(|e| e.old_generation)
+        .and_then(|old| {
+            let percent = 100.0 * old.after_kb as f64 / old.capacity_kb as f64;
+            (percent <= NEARLY_FULL_PCT).then_some(percent)
+        });
+    if let Some(percent) = has_room.filter(|_| is_row) {
+        evidence.push_str(&format!(
+            " The last one left the old generation {percent:.1}% full."
+        ));
+    }
     let (severity, title, advice) = if cost.level == Level::Stalled {
         (
             Severity::Critical,
@@ -414,12 +430,13 @@ fn old_collections(events: &[&Event], log: &Log, s: &Summary, known: Known) -> F
                  keeps in memory."
             },
         )
-    } else if (row >= PILE_UP || are_most) && !known.is_nearly_full {
+    } else if is_row && has_room.is_none() {
         (
             Severity::Warning,
             format!("{number} in {}", count(collections, "collection")),
-            "The old generation is probably full, or gets objects too large for the young one. \
-             Raise -Xmx, or look for a leak in a heap dump.",
+            "The old generation is full, gets objects too large for the young one, or has less \
+             room than the JVM expects the next young GC to need. Raise -Xmx. If the heap in use \
+             after full GCs keeps growing, look for a leak in a heap dump.",
         )
     } else if cost.level == Level::Long {
         let longest = millis(longest_ms(events));
@@ -438,6 +455,19 @@ fn old_collections(events: &[&Event], log: &Log, s: &Summary, known: Known) -> F
                 "Their length depends on how much the application keeps in memory. Raise -Xmx so \
                  that they come less often. To avoid such pauses, use a collector that works \
                  while the application runs."
+            },
+        )
+    } else if is_row {
+        (
+            Severity::Info,
+            format!("{number} in {}", count(collections, "collection")),
+            if known.is_slow {
+                "This usually means that the old generation has less room than the JVM expects the \
+                 next young GC to need. A larger -Xmx makes such full GCs rarer."
+            } else {
+                "This usually means that the old generation has less room than the JVM expects the \
+                 next young GC to need. A larger -Xmx makes such full GCs rarer. Nothing to do if \
+                 these pauses are short enough."
             },
         )
     } else {
@@ -543,9 +573,9 @@ fn old_generation_after_full_gc(log: &Log) -> Option<Finding> {
     const NO_ROOM_PCT: f64 = 95.0;
 
     let percent = |r: &OldRemainder| 100.0 * r.after_kb as f64 / r.limit_kb as f64;
-    let is_nearly_full = |r: &&OldRemainder| r.limit_kb > 0 && percent(r) > 80.0;
+    let is_nearly_full = |r: &&OldRemainder| r.limit_kb > 0 && percent(r) > NEARLY_FULL_PCT;
     // One peak that is gone at the next full GC is no lasting state.
-    let runs: Vec<_> = old_generations(log)
+    let runs: Vec<_> = old_generations(log, |e| Reason::of(e) == Reason::Heap)
         .into_iter()
         .filter(|left| {
             let nearly_full = left.iter().filter(is_nearly_full).count();
@@ -561,6 +591,20 @@ fn old_generation_after_full_gc(log: &Log) -> Option<Finding> {
     } else {
         String::new()
     };
+    let in_use = if worst.is_estimate {
+        format!(
+            "{} were still in use{place}, about {:.1}% of what it can have",
+            size(worst.after_kb),
+            percent(worst)
+        )
+    } else {
+        format!(
+            "{} of its {} were still in use{place}, {:.1}%",
+            size(worst.after_kb),
+            size(worst.limit_kb),
+            percent(worst)
+        )
+    };
     Some(Finding {
         severity: if percent(worst) > NO_ROOM_PCT {
             Severity::Critical
@@ -569,13 +613,9 @@ fn old_generation_after_full_gc(log: &Log) -> Option<Finding> {
         },
         title: "The old generation stays nearly full after a full GC".to_string(),
         evidence: format!(
-            "{} of {} left it over 80% full. At worst, {} of {} were still in use{place}, {:.1}% \
-             of the most it can have.",
+            "{} of {} left it over 80% full. At worst, {in_use}.",
             left().filter(is_nearly_full).count(),
             count(left().count(), "full GC"),
-            size(worst.after_kb),
-            size(worst.limit_kb),
-            percent(worst),
         ),
         advice: "Live data nearly fills this part of the heap, by default two thirds of it. Raise \
                  -Xmx, or look for a leak in a heap dump."
