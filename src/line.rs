@@ -184,14 +184,21 @@ fn decorators(raw: &str) -> (Line<'_>, usize, usize) {
     (line, raw.len() - rest.len(), count)
 }
 
+fn is_decorator_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b',' | b':' | b'+' | b'-' | b' ')
+}
+
+/// Whether the text stops inside its decorators, as `[9.000s][info][gc` does.
+pub(crate) fn ends_in_decorators(text: &str) -> bool {
+    let (_, len, _) = decorators(text);
+    let value = text[len..].strip_prefix('[').map(str::trim_end);
+    value.is_some_and(|value| value.bytes().all(|b| b != b' ' && is_decorator_byte(b)))
+}
+
 /// Takes `[value]` off `text`. Reads no further than the first byte that no decorator has.
 fn split_decorator(text: &str) -> Option<(&str, &str)> {
     let inner = text.strip_prefix('[')?;
-    let end = inner
-        .bytes()
-        .position(|b| {
-            !matches!(b, b'0'..=b'9' | b'a'..=b'z' | b'A'..=b'Z' | b'.' | b'_' | b',' | b':' | b'+' | b'-' | b' ')
-        })?;
+    let end = inner.bytes().position(|b| !is_decorator_byte(b))?;
     let after = inner[end..].strip_prefix(']')?;
     let value = inner[..end].trim();
     (!value.is_empty() && !value.contains(' ')).then_some((value, after))

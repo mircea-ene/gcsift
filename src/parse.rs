@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use crate::collector::{self, CollectorParser};
 use crate::input::{self, RawLine, Warnings};
 use crate::line::{
-    EPOCH_MIN_SECS, Line, parse_decimal, parse_line, records, split_generation, strip_escapes,
+    EPOCH_MIN_SECS, Line, ends_in_decorators, parse_decimal, parse_line, records, split_generation,
+    strip_escapes,
 };
 use crate::model::{
     Clock, Collector, Error, EvacuationFailure, Log, Safepoint, Stalls, Unfinished,
@@ -27,6 +28,9 @@ const MAX_ABANDONED: usize = 16;
 
 /// Between a trigger and the pause it starts, in seconds. In logs it was at most 0.01.
 const MAX_TRIGGER_S: f64 = 0.02;
+
+/// How far apart two times can seem in a log that shows whole seconds only.
+const WHOLE_SECOND_S: f64 = 1.0;
 
 /// The only pause that can go on as another one.
 const DEGENERATED_GC: &str = "Pause Degenerated GC";
@@ -141,6 +145,9 @@ struct OpenPause {
     evacuation_failed: bool,
     /// Whether it is a degenerated GC that went on as a full GC.
     upgraded: bool,
+    /// The run in which a line gave this name and GC id a length, but nothing shows that it is this
+    /// pause that ended there. The CPU line after it does.
+    maybe_ended_in: Option<u32>,
 }
 
 impl OpenPause {
@@ -153,14 +160,15 @@ impl OpenPause {
     /// same GC id is that of another pause.
     fn is_within(&self, l: &Line) -> bool {
         let has_uptime = self.uptime.and(l.uptime).is_some() && !self.is_before_banner;
-        (has_uptime || self.wall.and(l.wall).is_some()) && self.can_end_at(l)
+        (has_uptime || self.wall.and(l.wall).is_some()) && self.can_end_at(l, MAX_TRIGGER_S)
     }
 
-    /// Whether no clock shows that this line ends a pause that began at another time.
-    fn can_end_at(&self, l: &Line) -> bool {
+    /// Whether no clock shows that this line ends a pause that began at another time, which can be
+    /// logged up to `slack_s` before it began.
+    fn can_end_at(&self, l: &Line, slack_s: f64) -> bool {
         let ms = collector::pause_ms(l.msg).unwrap_or(0.0);
         self.shared_clocks(l)
-            .all(|(at, end)| at <= end && at >= end - ms / 1000.0 - MAX_TRIGGER_S)
+            .all(|(at, end)| at <= end && at >= end - ms / 1000.0 - slack_s)
     }
 
     /// How far this was logged from the start of the pause of this line.
@@ -314,6 +322,13 @@ impl Reader {
                 // What another record follows was cut short too.
                 let is_cut_short = is_partial || records.peek().is_some();
                 self.line(record, &l, is_cut_short)?;
+                if is_cut_short && !is_cut && self.is_cut_before_text(record, &l) {
+                    self.log.may_have_gc = true;
+                    self.log.cut_off = true;
+                    self.cut_warnings.push(|| {
+                        format!("{name} has a line that is cut off, so a pause may be missing.")
+                    });
+                }
             }
             if is_cut {
                 self.log.may_have_gc = true;
@@ -324,6 +339,24 @@ impl Reader {
             }
             is_first = false;
         }
+    }
+
+    /// Whether a line that is cut may have been about a pause that ended, but does not say so.
+    fn is_cut_before_text(&self, raw: &str, l: &Line) -> bool {
+        // Until then, nothing shows that the text is that of a JVM.
+        if self.collector.is_none() {
+            return false;
+        }
+        let has_no_text = match l.gc_id {
+            Some(_) => l.msg.is_empty(),
+            None => may_become_gc_id(l.msg) && (l.has_clock() || !l.msg.is_empty()),
+        };
+        let may_be_an_end = match l.tags {
+            Some(_) => collector::is_for_ends(self.collector, l),
+            // The tags of this line may be missing too.
+            None => self.run.tagged == Some(false) || (l.has_clock() && l.msg.is_empty()),
+        };
+        ends_in_decorators(raw) || (has_no_text && may_be_an_end)
     }
 
     fn line(&mut self, raw: &str, l: &Line, is_partial: bool) -> Result<(), Error> {
@@ -524,7 +557,9 @@ impl Reader {
 
     /// Tells which pause a trigger announced, now that a line has its GC id. Says whether one was.
     fn identify_announced(&mut self, gc_id: u64, name: &'static str, l: &Line) -> bool {
-        if name != DEGENERATED_GC && name != "Pause Full" {
+        if !collector::can_announce_stops(self.collector)
+            || (name != DEGENERATED_GC && name != "Pause Full")
+        {
             return false;
         }
         let run = self.log.runs;
@@ -561,6 +596,16 @@ impl Reader {
             }
             return None;
         }
+        // Only a JVM that also logs starts writes this, right after the length of each pause.
+        if msg.starts_with("User=") {
+            let run = self.log.runs;
+            let mut waiting = self.abandoned.iter();
+            let ended = waiting.rposition(|p| p.gc_id == gc_id && p.maybe_ended_in == Some(run));
+            if let Some(pause) = ended.and_then(|at| self.abandoned.remove(at)) {
+                self.log.mixed |= pause.file == self.files;
+            }
+            return None;
+        }
         // A cut line may not even have the whole word.
         let is_pause =
             msg.starts_with("Pause") || (is_partial && !msg.is_empty() && "Pause".starts_with(msg));
@@ -581,13 +626,10 @@ impl Reader {
         // The open one is among them until it is clear which one ends.
         self.abandoned.extend(self.open_pause.take());
         let waiting = &mut self.abandoned;
-        // After a restart, a JVM that logs no starts can end a pause with the same GC id.
+        // After a restart, a JVM that logs no starts can end a pause with the same GC id, so
+        // without a clock another run does not end this one.
         let can_end = |(at, p): &(usize, &OpenPause)| {
-            p.is(gc_id, name)
-                && (*at == open_at
-                    || p.run == run
-                    || p.is_within(l)
-                    || (name != DEGENERATED_GC && p.can_end_at(l)))
+            p.is(gc_id, name) && (*at == open_at || p.run == run || p.is_within(l))
         };
         let last = waiting.iter().enumerate().rfind(can_end);
         let ended = last.map(|(at, _)| at).and_then(|last| {
@@ -616,6 +658,14 @@ impl Reader {
         }
         if ended.is_none() {
             self.abandon_open_pause();
+            let mut waiting = self.abandoned.iter_mut().rev();
+            if let Some(pause) = waiting.find(|p| {
+                p.is(gc_id, name)
+                    && p.maybe_ended_in != Some(run)
+                    && p.can_end_at(l, WHOLE_SECOND_S)
+            }) {
+                pause.maybe_ended_in = Some(run);
+            }
         }
         ended
     }
@@ -641,6 +691,7 @@ impl Reader {
                 is_passed: false,
                 evacuation_failed: false,
                 upgraded: false,
+                maybe_ended_in: None,
             });
         }
     }
@@ -756,11 +807,12 @@ impl Reader {
             return self.banner(l);
         }
         if self.run.tagged == Some(false) {
-            // Only a restarted JVM logs it again, and then uptime has gone back.
+            // Only a restarted JVM logs it again, and then uptime has gone back or, with other
+            // options, the clocks are not the same.
             let restarted = match (l.uptime, self.run.uptime) {
                 (Some(now), Some(seen)) => now < seen.last,
-                (None, None) => true,
-                _ => false,
+                (None, Some(_)) => l.wall.is_some(),
+                (_, None) => true,
             };
             return if restarted { self.banner(l) } else { Ok(()) };
         }
@@ -870,6 +922,11 @@ impl Reader {
         }
         self.collector = Some(found);
         self.parser = Some(collector::parser_for(found));
+        // What announced a stop before was text of an application.
+        if !collector::can_announce_stops(self.collector) {
+            self.abandoned.retain(|p| p.name != ANNOUNCED_STOP);
+            self.open_pause.take_if(|p| p.name == ANNOUNCED_STOP);
+        }
 
         let current = self.log.runs;
         for held in std::mem::take(&mut self.held) {
@@ -929,7 +986,7 @@ impl Reader {
         let last = std::mem::replace(&mut self.run, Run::new(true));
         self.finished.push(last.finish());
         std::mem::take(&mut self.cut_warnings).add_to(&mut self.log.warnings, |n| {
-            format!("Also {} cut off.", count(n, "more file"))
+            format!("Also {} cut off.", count(n, "more place"))
         });
         self.log.mixed |= self.returns >= MIN_RETURNS_OF_A_MIX;
         if self.log.mixed {

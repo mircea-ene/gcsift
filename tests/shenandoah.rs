@@ -1388,6 +1388,23 @@ fn what_does_not_prove_a_stop_does_not_fail() {
 }
 
 #[test]
+fn text_before_the_log_of_another_collector_announces_no_stop() {
+    let trigger = "[0.001s] Trigger: Handle Allocation Failure\n";
+    let zgc = fs::read_to_string(fixture("zgc.log")).unwrap();
+    let start = "[1.000s] GC(0) Pause Full (System.gc())\n";
+    let end = "[1.001s] GC(0) Pause Full (System.gc()) 60M->6M(64M) 1.0ms\n";
+    let g1 = format!("[0.005s] Using G1\n{start}{end}");
+    for text in [&zgc, &g1] {
+        assert_eq!(unfinished_pauses(&log(&(trigger.to_string() + text))), 0);
+    }
+    // A Shenandoah JVM that was killed in a stop and then wrote to the same file as one with G1.
+    // The full GC of that one does not end it.
+    let stop = trigger.replace("0.001s", "0.999s");
+    let text = format!("[0.005s] Using G1\n[0.900s] GC(9) To-space exhausted\n{stop}{start}{end}");
+    assert_eq!(unfinished_pauses(&log(&text)), 1);
+}
+
+#[test]
 fn a_stop_of_a_mixed_log_finds_its_end() {
     for stop in STOPS {
         let other = |at: f64, id: u64| {
@@ -1537,22 +1554,20 @@ fn a_restart_without_start_lines_does_not_end_the_pause_before_it() {
         (0.005, "Using Shenandoah"),
         (2.5, "GC(0) Pause Full 109M->53M(300M) 13.685ms"),
     ];
-    for style in &STYLES[1..] {
+    for style in STYLES {
         let texts = [
             decorated(style, 0.0, &killed),
             decorated(style, 30.0, &next),
         ];
         assert_eq!(unfinished_in(&texts), [1, 1], "{style}");
     }
-    // The banner of another JVM in a mixed log changes nothing for the pause around it.
-    let around = decorated("tags", 0.0, &killed)
-        + BANNER
-        + &decorated(
-            "tags",
-            0.0,
-            &[(2.014, "GC(0) Pause Full 109M->53M(300M) 13.685ms")],
-        );
-    assert_eq!(unfinished_pauses(&log(&around)), 0);
+    // The banner of another JVM in a mixed log changes nothing for the pause around it, if wall time
+    // shows that it goes on. After a banner, uptime can be that of the other one.
+    let end = [(2.014, "GC(0) Pause Full 109M->53M(300M) 13.685ms")];
+    for (style, expected) in [("both", 0), ("tags", 1)] {
+        let around = decorated(style, 0.0, &killed) + BANNER + &decorated(style, 0.0, &end);
+        assert_eq!(unfinished_pauses(&log(&around)), expected, "{style}");
+    }
 }
 
 #[test]

@@ -94,6 +94,12 @@ pub(crate) fn nests_full_gcs(collector: Option<Collector>) -> bool {
     collector.is_none_or(|collector| collector == Collector::Serial)
 }
 
+/// Whether the collector logs that the application stops before it says for which GC. Without a
+/// collector, whether the log may be from one that does.
+pub(crate) fn can_announce_stops(collector: Option<Collector>) -> bool {
+    collector.is_none_or(|collector| collector == Collector::Shenandoah)
+}
+
 /// Whether single threads can have to wait for the collector while the others go on.
 pub(crate) fn can_stall(collector: Collector) -> bool {
     collector == Collector::Zgc
@@ -124,6 +130,13 @@ pub(crate) fn is_for_pauses(collector: Option<Collector>, l: &Line) -> bool {
     } else {
         l.has_tag("start")
     }
+}
+
+/// Whether a line with these tags that is cut before its text may have had the length of a pause or
+/// of a stall.
+pub(crate) fn is_for_ends(collector: Option<Collector>, l: &Line) -> bool {
+    // Those of ZGC with a GC id are about whole cycles.
+    l.tags == Some("gc") && (collector != Some(Collector::Zgc) || l.gc_id.is_none())
 }
 
 /// The maximum heap in KiB. ZGC logs it before its banner, and again in each cycle.

@@ -1061,11 +1061,19 @@ fn a_pause_split_over_files_in_the_wrong_order_is_not_a_mix() {
         ("gc.log.1", &middle),
     ]);
     assert!(!got.mixed);
-    // Its end came, so it is not unfinished.
-    assert_eq!((got.runs, unfinished(&got)), (2, vec![]));
+    // Nothing shows that the end is that of this pause.
+    assert_eq!((got.runs, unfinished(&got)), (2, vec![(1, 1)]));
     let warns = |text: &str| got.warnings.iter().any(|w| w.contains(text));
     assert!(warns("GC ids jump from 20 to 41"), "{:?}", got.warnings);
     assert!(warns("files are out of order"), "{:?}", got.warnings);
+    // With `gc*`, the CPU line does.
+    let middle = middle.replacen("1.0ms\n", "1.0ms\n[info][gc,cpu] GC(20) User=0.00s\n", 1);
+    let got = parse_texts(&[
+        ("gc.log.0", &oldest),
+        ("gc.log", &newest),
+        ("gc.log.1", &middle),
+    ]);
+    assert_eq!((got.mixed, unfinished(&got)), (false, vec![]));
 }
 
 #[test]
@@ -1134,6 +1142,117 @@ fn a_restarted_jvm_ends_its_own_pause() {
     let early = "[1.000s][info][gc] GC(0) Pause Young (Normal) 60M->6M(64M) 1.0ms\n";
     let got = log(&format!("{killed}{early}{FULL_START}{}", end("5.009")));
     assert_eq!((got.runs, unfinished(&got)), (2, vec![(1, 1)]));
+}
+
+/// Two logs of JVMs that write to one stream, with their lines spread evenly.
+fn interwoven(a: &[&str], b: &[&str]) -> String {
+    let at = |n: usize, of: usize| (2 * n + 1) as f64 / (2 * of) as f64;
+    let mut lines: Vec<_> = a
+        .iter()
+        .enumerate()
+        .map(|(n, l)| (at(n, a.len()), l))
+        .collect();
+    lines.extend(b.iter().enumerate().map(|(n, l)| (at(n, b.len()), l)));
+    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
+    lines.into_iter().map(|(_, l)| *l).collect()
+}
+
+#[test]
+fn a_jvm_killed_in_a_pause_is_not_hidden_by_the_next_one() {
+    let read = |name: &str| {
+        let fixtures = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures");
+        std::fs::read_to_string(fixtures.join(name)).unwrap()
+    };
+    // The next one reaches the same GC ids at about the same uptimes, as in a crash loop, and it
+    // logs no starts.
+    for (killed, next) in [
+        ("g1.log", "g1_basic.log"),
+        ("parallel.log", "parallel.log"),
+        ("serial.log", "serial.log"),
+    ] {
+        let (killed, next) = (read(killed), read(next));
+        let killed: Vec<&str> = killed.split_inclusive('\n').collect();
+        let next: Vec<&str> = next
+            .split_inclusive('\n')
+            .filter(|l| l.contains("[gc]") || l.contains("[gc  "))
+            .map(|l| {
+                l.strip_prefix("[2026")
+                    .map_or(l, |l| &l[l.find('[').unwrap()..])
+            })
+            .collect();
+        let is_g1 = next[0].contains("G1");
+        let texts = |killed: &[&str]| {
+            let after = killed.concat() + &next.concat();
+            // Two equal JVMs that log only uptime cannot be told apart in one stream.
+            let between = is_g1.then(|| interwoven(killed, &next));
+            [Some(after), between].into_iter().flatten()
+        };
+        for text in texts(&killed) {
+            assert_eq!(unfinished(&log(&text)), [], "{}", next[0]);
+        }
+        let starts = killed
+            .iter()
+            .enumerate()
+            .filter(|(_, l)| l.contains("[gc,start") && l.contains(") Pause "));
+        for (at, start) in starts {
+            for text in texts(&killed[..=at]) {
+                assert!(!unfinished(&log(&text)).is_empty(), "{start}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_restart_with_other_decorators_is_one_without_tags_too() {
+    let [wall, later] = ["04", "44"].map(|second| format!("[2026-12-26T11:27:{second}.000+0200]"));
+    let jvm = |clocks: &str, end: &str| {
+        let pause = "Pause Young (Normal) 60M->6M(64M) 1.0ms";
+        format!("{clocks} Using G1\n{clocks} GC(0) {pause}\n{clocks} GC(1) {end}")
+    };
+    let end = "Pause Young (Normal) 60M->6M(64M) 1.0ms\n";
+    let uptime = "[4.000s]";
+    let both = format!("{wall}{uptime}");
+    for (first, next) in [(wall.as_str(), uptime), (uptime, &later), (&both, &later)] {
+        let text = jvm(first, "Pause Young (Normal)\n") + &jvm(next, end);
+        let got = log(&text);
+        assert_eq!((got.runs, unfinished(&got)), (2, vec![(1, 1)]), "{text}");
+    }
+    // An application can print the same words.
+    assert_eq!(log(&(jvm(uptime, end) + "Using G1\n")).runs, 1);
+}
+
+#[test]
+fn the_cpu_line_tells_whose_pause_ended() {
+    // Two JVMs whose lines show no order, or only whole seconds.
+    let pause = "Pause Young (Normal) (G1 Evacuation Pause)";
+    let lines = |second: &str, id: u32| {
+        [
+            format!("{second}[info][gc,start] GC({id}) {pause}\n"),
+            format!("{second}[info][gc] GC({id}) {pause} 60M->6M(64M) 9.0ms\n"),
+            format!("{second}[info][gc,cpu] GC({id}) User=0.01s Sys=0.00s Real=0.01s\n"),
+        ]
+    };
+    let second = |s: u32| format!("[2026-12-26T11:27:{s:02}+0200]");
+    for (first, last) in [(String::new(), String::new()), (second(4), second(5))] {
+        let [start, _, _] = lines(&first, 7);
+        let [_, end, cpu] = lines(&last, 7);
+        // Lower ids of the other JVM look like a restart in between.
+        let other = lines(&last, 2).concat() + &lines(&last, 3).concat();
+        let text = format!("[info][gc] Using G1\n{start}{other}{end}");
+        let got = log(&(text.clone() + &cpu));
+        assert_eq!((got.mixed, unfinished(&got)), (true, vec![]), "{last}");
+        // Without it, the end can be that of a JVM that logs no starts.
+        assert_eq!(log(&text).unfinished.len(), 1, "{last}");
+        // Another id says nothing.
+        let [_, _, cpu] = lines(&last, 8);
+        assert_eq!(log(&(text + &cpu)).unfinished.len(), 1, "{last}");
+    }
+    // The clocks rule it out: that pause began a minute later.
+    let [start, _, _] = lines(&second(4), 7);
+    let [_, end, cpu] = lines(&second(59), 7);
+    let other = lines(&second(50), 2).concat() + &lines(&second(51), 3).concat();
+    let got = log(&format!("[info][gc] Using G1\n{start}{other}{end}{cpu}"));
+    assert_eq!(got.unfinished.len(), 1);
 }
 
 #[test]

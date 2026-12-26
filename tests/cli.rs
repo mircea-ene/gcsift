@@ -980,3 +980,53 @@ fn running_out_of_memory_is_said_on_standard_error() {
     let err = String::from_utf8(output.stderr).unwrap();
     assert!(err.contains("ran out of memory"), "{err}");
 }
+
+#[test]
+fn check_fails_on_a_last_line_cut_before_its_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let pause = "Pause Young (Normal) (G1 Evacuation Pause) 60M->6M(64M) 1.000ms";
+    let logs = [
+        ("[19.000s][info][gc] ", format!("{BANNER}{YOUNG_DONE}")),
+        (
+            "[19.000s] ",
+            format!("[0.000s] Using G1\n[8.000s] GC(0) {pause}\n"),
+        ),
+    ];
+    for (decorators, log) in &logs {
+        for end in ["", "G", "GC(", "GC(4", "GC(4)", "GC(4) "] {
+            let path = write_log(dir.path(), "gc.log", &format!("{log}{decorators}{end}"));
+            let (code, out, err) = check_generous(&path);
+            assert_eq!(code, 1, "{decorators}{end}: {out}");
+            assert_eq!(out.matches("the log is cut off").count(), 4, "{out}");
+            assert!(err.contains("gc.log has a line that is cut off"), "{err}");
+        }
+        for at in 1..decorators.trim_end().len() {
+            let cut = &decorators[..at];
+            let path = write_log(dir.path(), "gc.log", &format!("{log}{cut}"));
+            assert_eq!(check_generous(&path).0, 1, "{cut}");
+        }
+        // What is whole is not cut off, though its line has no end.
+        let whole = [
+            &format!("{decorators}GC(1) {pause}"),
+            "Server stopped",
+            "[2026-12-26 11:00:00] Server stopped",
+        ];
+        for last in whole {
+            let path = write_log(dir.path(), "gc.log", &format!("{log}{last}"));
+            let (code, out, err) = check_generous(&path);
+            assert_eq!((code, err.as_str()), (0, ""), "{last}: {out}");
+        }
+    }
+    // The next JVM went on in the line of the killed one.
+    let text = format!("{BANNER}{YOUNG_DONE}[19.000s][info][gc] GC(1) {BANNER}{YOUNG_DONE}");
+    let (code, out, _) = check_generous(&write_log(dir.path(), "gc.log", &text));
+    assert_eq!(code, 1, "{out}");
+    // ZGC stops the application only in steps that have other tags.
+    let zgc = fs::read_to_string(fixture("zgc.log")).unwrap();
+    let path = write_log(
+        dir.path(),
+        "gc.log",
+        &format!("{zgc}[19.000s][info][gc] GC(900) "),
+    );
+    assert_eq!(check_generous(&path).0, 0);
+}
