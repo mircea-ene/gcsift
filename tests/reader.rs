@@ -2,7 +2,9 @@
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
+use gcsift::findings::find;
 use gcsift::model::{Clock, Error, Log};
 use gcsift::parse::{parse, parse_files};
 use gcsift::stats::summarize;
@@ -924,26 +926,41 @@ fn jdk8_without_timestamps_is_named() {
 
 // Hostile input
 
+/// Fails if reading 8 times as much takes about 64 times as long.
+#[track_caller]
+fn assert_linear(size: usize, text: impl Fn(usize) -> String, read: impl Fn(&str)) {
+    let time = |size| {
+        let text = text(size);
+        let times = (0..3).map(|_| {
+            let start = Instant::now();
+            read(&text);
+            start.elapsed()
+        });
+        // Other programs can only make it slower.
+        times.min().unwrap()
+    };
+    let (small, large) = (time(size / 8), time(size));
+    let limit = small * 24 + Duration::from_millis(20);
+    assert!(large < limit, "{small:?}, then {large:?}");
+}
+
 #[test]
 fn very_long_lines_take_linear_time() {
-    let pause = format!("[1.0s][gc] GC(0) {YOUNG}\n");
-    for (unit, end) in [
-        ("[", "\n"),
-        ("[a]", "\n"),
-        ("[a", "\n"),
-        ("[gc]GC(", "\n"),
-        ("x", "\n"),
-    ] {
-        // Around the limit for one line, and far above it.
-        for size in [60_000, 2_000_000] {
-            let line = unit.repeat(size / unit.len()) + &" ".repeat(size / 100) + end;
-            let text = line.repeat(if size > 1_000_000 { 1 } else { 20 }) + &pause;
-            let start = std::time::Instant::now();
-            let log = log(&text);
-            // It takes milliseconds; reparsing from every bracket took minutes.
-            assert!(start.elapsed().as_secs() < 20, "{unit} {size}");
-            assert_eq!(log.events.len(), 1, "{unit} {size}");
-            assert_eq!(log.unrecognized, 0, "{unit} {size}");
+    for unit in ["[", "[a]", "[a", "[gc]GC(", "x"] {
+        // Below the limit for one line, and far above it.
+        for (size, lines) in [(60_000, 2), (1_000_000, 1)] {
+            let text = |size: usize| {
+                let line = unit.repeat(size / unit.len()) + &" ".repeat(size / 100) + "\n";
+                line.repeat(lines) + &format!("[1.0s][gc] GC(0) {YOUNG}\n")
+            };
+            assert_linear(size, text, |text| {
+                let log = log(text);
+                assert_eq!(
+                    (log.events.len(), log.unrecognized),
+                    (1, 0),
+                    "{unit} {size}"
+                );
+            });
         }
     }
 }
@@ -954,10 +971,27 @@ fn many_restarts_at_one_time_take_linear_time() {
         ("07:00:00", &format!("GC(5) {YOUNG}")),
         ("07:00:00", &format!("GC(0) {YOUNG}")),
     ]);
-    let start = std::time::Instant::now();
-    let log = log(&pair.repeat(100_000));
-    assert!(start.elapsed().as_secs() < 20);
-    assert_eq!((log.runs, log.events.len()), (100_001, 200_000));
+    assert_linear(
+        40_000,
+        |n| pair.repeat(n),
+        |text| {
+            let log = log(text);
+            assert_eq!(log.runs as usize, log.events.len() / 2 + 1);
+        },
+    );
+}
+
+#[test]
+fn many_causes_take_linear_time() {
+    let gc = |i| format!("[{i}.0s][gc] GC({i}) Pause Full (Cause {i}) 60M->6M(64M) 1.0ms\n");
+    assert_linear(
+        20_000,
+        |n| "[0.0s][gc] Using G1\n".to_string() + &(0..n).map(gc).collect::<String>(),
+        |text| {
+            let log = log(text);
+            assert!(!find(&log, &summarize(&log)).is_empty());
+        },
+    );
 }
 
 #[test]

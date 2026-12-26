@@ -283,6 +283,11 @@ pub enum Error {
     /// Zip or UTF-16 input, with what to do about it.
     #[error("{0}")]
     Unreadable(String),
+    #[error(
+        "the log has more than 10 million GC events, safepoints or JVM runs, which is the limit; \
+         pass fewer files or a shorter period"
+    )]
+    TooLong,
     #[error("the log is empty")]
     Empty,
     #[error("JDK 8 GC output found; JDK 9+ unified logging (-Xlog:gc*) is required")]

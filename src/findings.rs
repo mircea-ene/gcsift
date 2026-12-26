@@ -752,10 +752,13 @@ fn has_little_room(heap: Heap) -> bool {
 /// `Cause: A.` or `Causes: A (30), B (4).`, most frequent first.
 fn causes(events: &[&Event]) -> String {
     const SHOWN: usize = 3;
+    // In order of appearance, which also settles ties.
     let mut counts: Vec<(&str, usize)> = Vec::new();
+    let mut known = HashMap::new();
     for event in events {
         let cause = event.cause.as_deref().unwrap_or("no cause logged");
-        match counts.iter_mut().find(|(known, _)| *known == cause) {
+        let at = *known.entry(cause).or_insert(counts.len());
+        match counts.get_mut(at) {
             Some((_, n)) => *n += 1,
             None => counts.push((cause, 1)),
         }

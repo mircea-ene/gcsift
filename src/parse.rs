@@ -39,6 +39,9 @@ const DEGENERATED_GC: &str = "Pause Degenerated GC";
 /// rotated log that lost its first file and has the banner of a later JVM.
 const MAX_HELD_BYTES: usize = 16 << 20;
 
+/// How many events, safepoints and JVM runs are read, each. All are kept in memory.
+const MAX_ENTRIES: usize = if cfg!(test) { 1000 } else { 10_000_000 };
+
 /// How often an earlier sequence of GC ids must go on before the log counts as mixed. JVMs that
 /// write to one stream take turns all the time; fewer can come from logs joined by hand.
 const MIN_RETURNS_OF_A_MIX: u32 = 3;
@@ -345,6 +348,14 @@ impl Reader {
                 self.cut_warnings
                     .push(|| format!("{name} is cut off. Everything before the cut was read."));
                 return Ok(());
+            }
+            let entries = [
+                self.log.events.len(),
+                self.log.safepoints.len(),
+                self.finished.len(),
+            ];
+            if entries.iter().any(|&n| n > MAX_ENTRIES) {
+                return Err(Error::TooLong);
             }
             is_first = false;
         }
@@ -1244,4 +1255,22 @@ fn parse_safepoint(l: &Line) -> Option<Safepoint> {
         reaching_ms,
         total_ms,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_log_with_too_many_entries_is_refused() {
+        let event = "[1.0s][gc] GC(0) Pause Full (System.gc()) 60M->6M(64M) 1.0ms\n";
+        let safepoint = "[1.0s][safepoint] Safepoint \"Cleanup\", Time since last: 1 ns, \
+                         Reaching safepoint: 2 ns, At safepoint: 3 ns, Total: 5 ns\n";
+        for (line, more) in [(event, 1), (safepoint, 1), ("[0.0s][gc] Using G1\n", 2)] {
+            let text = |n: usize| format!("[0.0s][gc] Using G1\n{event}{}", line.repeat(n));
+            assert!(parse(text(MAX_ENTRIES - 2).as_bytes()).is_ok(), "{line}");
+            let got = parse(text(MAX_ENTRIES + more).as_bytes());
+            assert!(matches!(got, Err(Error::TooLong)), "{line}");
+        }
+    }
 }
