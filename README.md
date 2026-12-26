@@ -36,7 +36,7 @@ This puts `gcsift` into `~/.cargo/bin`. `gcsift --help` and `gcsift check --help
 Start your application with this option. The quotes keep the shell from expanding the `*`.
 
 ```sh
-java '-Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags' -jar app.jar
+java "-Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags" -jar app.jar
 ```
 
 - `gc*` logs the details of each collection. With only `gc`, a ZGC log has no pauses at all.
@@ -53,10 +53,10 @@ The two logs in these examples come from a small test program in this repository
 git clone https://github.com/mircea-ene/gcsift && cd gcsift
 mkdir example && javac -d example tools/Churn.java && cd example
 java -XX:+UseG1GC -Xmx128m \
-  '-Xlog:gc*,safepoint:file=before.log:time,uptime,level,tags:filecount=0' \
+  "-Xlog:gc*,safepoint:file=before.log:time,uptime,level,tags:filecount=0" \
   Churn 5000 21000 3000
 java -XX:+UseG1GC -Xmx256m -XX:G1HeapRegionSize=8m \
-  '-Xlog:gc*,safepoint:file=after.log:time,uptime,level,tags:filecount=0' \
+  "-Xlog:gc*,safepoint:file=after.log:time,uptime,level,tags:filecount=0" \
   Churn 5000 21000 3000
 ```
 
@@ -95,11 +95,11 @@ Pass all files of a rotated log together, plain or gzip: `gcsift report gc.log*`
 ### `gcsift check`: fail a build
 
 ```console
-$ gcsift check after.log --max-pause 50ms --p99 20ms --max-full-gcs 0 --min-throughput 60
+$ gcsift check after.log --max-pause 50ms --p99 20ms --max-full-gcs 0 --min-throughput 50
 PASS  max pause: 5.824 ms (limit 50.000 ms)
 PASS  P99 pause: 2.016 ms (limit 20.000 ms)
 FAIL  full GCs: 1 (limit 0)
-PASS  throughput: 61.99% (limit at least 60%)
+PASS  throughput: 61.99% (limit at least 50%)
 ```
 
 The exit code is 0 if all limits pass, 1 if one fails, and 2 if the command or the log cannot be read. A limit also fails if the log lacks the data to judge it, for example because the JVM was killed during a pause. For ZGC there is also `--max-stall`, for threads that had to wait for memory.
@@ -131,10 +131,15 @@ Run your load test with the option above, then check the log. As steps of a GitH
 
 ```yaml
 - run: cargo install --locked --git https://github.com/mircea-ene/gcsift
-- run: java '-Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags:filecount=0' -jar load-test.jar
+- run: java "-Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags:filecount=0" -jar load-test.jar
 - run: gcsift check gc.log --max-pause 200ms --p99 50ms --max-full-gcs 0 --min-throughput 95
 - run: gcsift report gc.log --format html -o gc.html
   if: always()
+- uses: actions/upload-artifact@v4
+  if: always()
+  with:
+    name: gc-report
+    path: gc.html
 ```
 
 Replace `load-test.jar` and the limits with your own.
@@ -175,16 +180,16 @@ Other versions from JDK 9 on use the same log format with small differences. gcs
 
 ## Benchmark
 
-A G1 log of 310 MB with 2.8 million lines, median of 5 runs after a first one that does not count:
+A G1 log of 306 MB with 2.8 million lines, median of 5 runs after a first one that does not count. The log is one real run of 5 s, repeated about 20 times with rising times and GC ids:
 
 | | Time | Peak memory |
 |---|---|---|
-| `gcsift report` | 1.22 s | 67 MB |
-| `gcsift report --format html` | 1.36 s | 71 MB |
-| `gcsift check` | 1.33 s | 65 MB |
-| GCViewer, `-Xmx1g`, summary only | 8.81 s | 1114 MB |
+| `gcsift report` | 1.23 s | 66 MB |
+| `gcsift report --format html` | 1.26 s | 71 MB |
+| `gcsift check` | 1.23 s | 64 MB |
+| GCViewer, `-Xmx1g`, summary only | 8.77 s | 1116 MB |
 
-Machine: Apple M2 Max, 96 GB of memory, macOS 27.2.1, Temurin 17.0.7. Versions: gcsift 0.1.0, and GCViewer 1.38-SNAPSHOT built from commit `fe447ec`. The log had just been written, so it was in the disk cache. GCViewer also finished with `-Xmx512m`, in about the same time and with 638 MB. It does more with the log: it keeps every event, for its charts and for an export of each of them. To repeat this:
+Machine: Apple M2 Max, 96 GB of memory, macOS 27.2.1, Temurin 17.0.7. Versions: gcsift 0.1.0, and GCViewer 1.38-SNAPSHOT built from commit `fe447ec`. The log had just been written, so it was in the disk cache. With `-Xmx512m`, GCViewer took 9.06 s and 641 MB for a log of 321 MB, made in the same way. It is also a program with a window, and can export one line for each event. To repeat this:
 
 ```sh
 GCVIEWER_CLASSES=/path/to/gcviewer/target/classes tools/bench.sh
@@ -202,10 +207,11 @@ GCVIEWER_CLASSES=/path/to/gcviewer/target/classes tools/bench.sh
 
 ## Limits
 
-- Several JVMs in one file: gcsift often notices and says so, but run time and throughput are then unknown, and `check` can fail although nothing is wrong. Write one file for each JVM.
-- If the first or last file of a rotated log is missing, gcsift cannot know. If one in the middle is missing, it warns, and throughput looks better than it was.
+- Several JVMs that write to one file at the same time: gcsift often notices and says so, but run time and throughput are then unknown, and `check` can be wrong. Write one file for each JVM. A JVM that was restarted is fine.
+- If the first or last file of a rotated log is missing, gcsift cannot know. If one in the middle is missing, it warns, and throughput looks better than it was. `check` fails if the log proves it.
 - Logs without `time` or `uptime` have no throughput and no rates, and files are read in the order in which you name them.
-- With only `-Xlog:gc`, ZGC logs no pauses, and Shenandoah not how much it slowed down threads.
+- With only `-Xlog:gc`, ZGC logs no pauses, and Shenandoah not how much it slowed down threads. A JVM that was killed during a pause then often leaves no trace of it.
+- gcsift keeps every pause in memory, about 300 MB for one million, and refuses logs with more than 10 million.
 - Advice comes from rules with fixed borders. They fit most services, not every one.
 
 [docs/limits.md](docs/limits.md) has the whole list.

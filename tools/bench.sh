@@ -4,8 +4,8 @@
 # Usage: [GCVIEWER_CLASSES=<dir>] tools/bench.sh [G1|Z|Shenandoah]
 #
 # Needs cargo and a JDK, as `java` and `javac`. On Linux also GNU time, as /usr/bin/time. Takes some
-# minutes and about 1 GB of disk space in a temporary directory, which is all that it writes to and
-# which it removes.
+# minutes and about 1 GB of disk space in a temporary directory, which it removes. Apart from that,
+# cargo can download the crates that it needs.
 #
 # The log is one real JVM run of 5 s, repeated with rising times and GC ids until it is large enough.
 # Each command runs once before those that count, because the first run can also wait for the disk,

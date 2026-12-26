@@ -20,7 +20,10 @@ What each figure means, how it differs from GCViewer, and every border that deci
 - **Times** in the list of longest pauses are those of the log lines, so they are at the end of the pause.
 - **Units:** 1 MB is 1024 KB and 1 GB is 1024 MB, as in the JVM's logs.
 
-In the JSON report, `null` means that the log does not give the value. `schema` is 1.
+In the JSON report, `null` means that the log does not give the value. `schema` is 1. Look at these two fields of `summary` before you use the numbers:
+
+- `incomplete`: why pauses or stalls may be missing from the numbers, as a sentence such as `the log ends inside Pause Full`, or `null`. If it is not `null`, every limit of `check` fails.
+- `mixed`: `true` if several JVMs wrote to the log at the same time. The number of runs, run time, throughput and allocation rate are then `null`.
 
 ## Differences from GCViewer
 
@@ -39,7 +42,7 @@ Number, sum, average, shortest and longest pause agree with GCViewer 1.38-SNAPSH
 
 ## Findings
 
-A log can have several findings. The report begins with "GC needs attention" if one of them is critical or a warning.
+A log can have several findings. The report begins with "GC needs attention" if one of them is critical or a warning. If numbers may be missing, it says that first, with the reason for which `check` fails.
 
 ### All collectors
 
@@ -47,8 +50,10 @@ A log can have several findings. The report begins with "GC needs attention" if 
 |---|---|---|---|
 | Throughput | | under 95% | |
 | Threads are slow to stop for a safepoint | | any stop that took over 100 ms to begin | |
-| Full GCs or collections that `System.gc()`, a tool or a timer asked for | | | always |
+| Full GCs that `System.gc()`, a tool or a timer asked for, and concurrent collections that `System.gc()` asked for | | | always |
 | GC lines that gcsift does not understand | | | always |
+
+If the log does not name the maximum heap, the largest size in the log takes its place.
 
 ### G1 and Shenandoah
 
@@ -81,7 +86,6 @@ Full GCs are how these two clean the old generation, so what counts is their tim
 - Five in a row are only a note if another finding already says that the heap or the old generation stays nearly full.
 - Without a run time, two or more full GCs that are at least half of all collections count like five in a row.
 - The old generation is judged only if at least half of the full GCs of a run, or the last one, left it that full. Its largest size is what the log proves. If the log does not, gcsift assumes that it can take all that the heap can still grow by, but at most the default of two thirds of the maximum heap (`-XX:NewRatio=2`) if its size stayed the same between two full GCs. If the log does not name the maximum heap either, this is never more than a warning.
-- If the log does not name the maximum heap, the largest size in the log takes its place.
 
 ### ZGC
 
@@ -106,7 +110,7 @@ Without a run time, pacing is mentioned from 1 s.
 ## `check`
 
 - A pause, a stall or a number of full GCs equal to the limit passes. So does a throughput equal to the limit.
-- A limit fails if the log lacks the data to judge it: no pauses although there was GC, a pause that has no end, a pause or stall that cannot be read, or a compressed file that is cut off. For throughput, also if there is no run time.
+- A limit fails if the log lacks the data to judge it: no pauses although there was GC, a pause that has no end, a pause or stall that cannot be read, a file that is surely missing from the middle, or a log that is cut off. For throughput, also if there is no run time.
 - A log without any GC passes.
 - An OutOfMemoryError in the log always fails. Only ZGC logs it.
 - The longest stall of ZGC must keep `--max-stall`, or else `--max-pause`, or else `--p99`. Without any of these there is only a `NOTE`.
