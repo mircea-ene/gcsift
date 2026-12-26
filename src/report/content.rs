@@ -2,10 +2,11 @@
 
 use std::borrow::Cow;
 
+use crate::collector;
 use crate::findings::{Finding, Severity};
 use crate::line::format_utc;
-use crate::model::{Clock, Event};
-use crate::stats::{PauseStats, Summary};
+use crate::model::{Clock, Event, StallTimes, Stalls};
+use crate::stats::{NO_CAUSE, PauseStats, Summary};
 use crate::units::{count, millis, percent_down, size, span};
 
 pub(crate) const NEEDS_UPTIME: &str =
@@ -13,6 +14,10 @@ pub(crate) const NEEDS_UPTIME: &str =
 const NEEDS_SAFEPOINT: &str = "add safepoint: -Xlog:gc*,safepoint:file=gc.log";
 const NEEDS_START: &str = "-Xlog:gc* logs it at startup from JDK 17 on";
 pub(super) const NEEDS_PAUSES: &str = "no pauses in this log, -Xlog:gc* logs all of them";
+
+const NEEDS_STALLS: &str = "-Xlog:gc* logs them";
+const NEEDS_TABLES: &str =
+    "needs two collections with the heap tables that -Xlog:gc* logs, in one JVM run";
 
 pub(super) const WARNINGS_TITLE: &str = "About the input (numbers may be affected)";
 pub(super) const CAUSES_TITLE: &str = "Pauses by cause (times in ms)";
@@ -52,6 +57,8 @@ pub(super) fn verdict(s: &Summary, f: &[Finding]) -> String {
     }
     let judgement = if critical > 0 || warnings > 0 {
         "GC needs attention: "
+    } else if s.pauses.is_none() && !s.cycles.is_empty() {
+        "gcsift cannot tell whether GC is a problem. "
     } else if s.pauses.is_none() {
         "No GC pauses in this log, so gcsift cannot tell whether GC is a problem. "
     } else {
@@ -60,6 +67,12 @@ pub(super) fn verdict(s: &Summary, f: &[Finding]) -> String {
     let mut verdict = format!("{judgement}{}", counts.join(", "));
     if !counts.is_empty() {
         verdict.push_str(". ");
+    }
+    if let Some(stalls) = s.stall_times.filter(|stalls| stalls.count() > 0) {
+        verdict.push_str(&format!("Longest stall {}. ", millis(stalls.max_ms())));
+    }
+    if s.pauses.is_none() && !s.cycles.is_empty() {
+        verdict.push_str("This log has no pauses, -Xlog:gc* adds them.");
     }
     if let Some(p) = &s.pauses {
         verdict.push_str(&format!(
@@ -87,7 +100,20 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         Some(0.0) => "all lines have the same time",
         Some(_) if s.pauses.is_none() => NEEDS_PAUSES,
         Some(_) if s.throughput_pct.is_none() => "the log shows no time besides the pauses",
+        Some(_) if collector::hides_allocation(s.collector) => NEEDS_TABLES,
         Some(_) => "needs two collections with heap sizes in one JVM run",
+    };
+    let can_stall = collector::can_stall(s.collector);
+    // The tables of ZGC are in whole MB, and count what it takes from the heap for threads.
+    let about = if collector::hides_allocation(s.collector) {
+        "about "
+    } else {
+        ""
+    };
+    let not_counted = if can_stall {
+        ", stalls not counted"
+    } else {
+        ""
     };
     let paused_ms = s.pauses.as_ref().map_or(0.0, |p| p.total_ms);
     // GC pauses are safepoint stops too, so a smaller total misses some.
@@ -115,15 +141,18 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         (
             "Throughput",
             or_missing(
-                s.throughput_pct
-                    .map(|pct| format!("{} of run time is outside GC pauses", percent_down(pct))),
+                s.throughput_pct.map(|pct| {
+                    let pct = percent_down(pct);
+                    format!("{pct} of run time is outside GC pauses{not_counted}")
+                }),
                 no_rate,
             ),
         ),
         (
             "Allocation rate",
             or_missing(
-                s.alloc_mb_per_s.map(|rate| format!("{rate:.1} MB/s")),
+                s.alloc_mb_per_s
+                    .map(|rate| format!("{about}{rate:.1} MB/s")),
                 no_rate,
             ),
         ),
@@ -149,6 +178,16 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
             or_missing(s.max_time_to_safepoint_ms.map(millis), NEEDS_SAFEPOINT),
         ),
     ];
+    if can_stall {
+        let stalls = |of: fn(&Stalls) -> StallTimes| {
+            or_missing(s.stall_times.map(|s| stall_times(of(&s))), NEEDS_STALLS)
+        };
+        rows.push(("Allocation stalls", stalls(|s| s.allocation)));
+        rows.push(("Relocation stalls", stalls(|s| s.relocation)));
+    }
+    if !s.cycles.is_empty() {
+        rows.push(("Collections", cycles(&s.cycles)));
+    }
     if let Some(p) = &s.pauses {
         rows.push(("Full GCs", s.full_gcs.to_string()));
         rows.push((
@@ -172,6 +211,37 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         ));
     }
     rows
+}
+
+fn stall_times(stalls: StallTimes) -> String {
+    let longest = millis(stalls.max_ms);
+    match stalls.count {
+        0 => "none".to_string(),
+        1 => format!("1 wait of a single thread, {longest}"),
+        n => format!(
+            "{n} waits of single threads, {} in total, the longest {longest}",
+            millis(stalls.total_ms)
+        ),
+    }
+}
+
+/// `12 while the application ran: Warmup (3), System.gc() (9)`
+fn cycles(by_cause: &[(String, usize)]) -> String {
+    const SHOWN: usize = 5;
+    let number: usize = by_cause.iter().map(|(_, n)| n).sum();
+    let shown = by_cause.iter().take(SHOWN);
+    let mut causes: Vec<String> = shown.map(|(cause, n)| format!("{cause} ({n})")).collect();
+    let rest: usize = by_cause.iter().skip(SHOWN).map(|(_, n)| n).sum();
+    if rest > 0 {
+        causes.push(format!("others ({rest})"));
+    }
+    format!("{number} while the application ran: {}", causes.join(", "))
+}
+
+/// Whether the table of causes says anything. Pauses of ZGC have no cause, only its cycles do.
+pub(super) fn has_causes(s: &Summary) -> bool {
+    let is_none = |(cause, _): &(String, PauseStats)| cause == NO_CAUSE;
+    !s.by_cause.is_empty() && !(s.by_cause.iter().all(is_none) && !s.cycles.is_empty())
 }
 
 /// The maximum heap of all runs, or `None` if no run logged it.

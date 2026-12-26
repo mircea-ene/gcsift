@@ -1,7 +1,7 @@
 use std::path::Path;
 
 use gcsift::findings::find;
-use gcsift::model::{Clock, Collector, EvacuationFailure, Event, Heap, Kind, Log};
+use gcsift::model::{Clock, Collector, EvacuationFailure, Event, Heap, Kind, Log, Stalls};
 use gcsift::parse::{parse, parse_files};
 use gcsift::report;
 use gcsift::stats::summarize;
@@ -118,6 +118,7 @@ fn event(i: usize, ms: f64) -> Event {
         }),
         old_generation: None,
         evacuation_failure: None,
+        allocated_kb: None,
     }
 }
 
@@ -130,7 +131,7 @@ fn log_of(events: Vec<Event>) -> Log {
         wall_s: Some(events.len() as f64 + 1.0),
         clock: Some(Clock::Uptime),
         events,
-        stalls: 0,
+        stalls: Stalls::default(),
         safepoints: Vec::new(),
         unrecognized: 0,
         unread_pauses: 0,

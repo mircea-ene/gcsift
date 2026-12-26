@@ -1,6 +1,6 @@
 use super::content::{
-    CAUSE_COLUMNS, CAUSES_TITLE, WARNINGS_TITLE, cause_row, longest_rows, longest_title, printable,
-    severity_label, summary, verdict,
+    CAUSE_COLUMNS, CAUSES_TITLE, WARNINGS_TITLE, cause_row, has_causes, longest_rows,
+    longest_title, printable, severity_label, summary, verdict,
 };
 use crate::findings::Finding;
 use crate::stats::Summary;
@@ -36,7 +36,7 @@ pub fn text(s: &Summary, f: &[Finding]) -> String {
         let label = format!("  {label:<width$}", width = VALUE_COLUMN - 2);
         wrap(&mut out, &label, &" ".repeat(VALUE_COLUMN), &value);
     }
-    if !s.by_cause.is_empty() {
+    if has_causes(s) {
         out.push_str(&format!("\n{CAUSES_TITLE}\n"));
         out.push_str(&causes(s));
     }

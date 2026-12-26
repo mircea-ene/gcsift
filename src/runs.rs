@@ -1,6 +1,6 @@
 //! One JVM lifetime within a log: its clocks, its GC ids, and where the next one begins.
 
-use crate::collector::looks_timed;
+use crate::collector::{is_cycle_in_order, is_stall, looks_timed};
 use crate::line::Line;
 
 /// How far uptime may step back within one run. Threads stamp a line before they get to write
@@ -37,9 +37,11 @@ const WHOLE_PAUSES: [&str; 4] = [
     "Pause Initial Mark",
 ];
 
-/// Whether this is the line with the length of a whole collection.
-pub(crate) fn is_whole_pause_end(msg: &str) -> bool {
-    looks_timed(msg) && WHOLE_PAUSES.iter().any(|pause| msg.starts_with(pause))
+/// Whether this is the one line of each whole collection that comes in the order of the GC ids: the
+/// one with the length of the pause, or that of a cycle of ZGC.
+pub(crate) fn is_in_order(msg: &str) -> bool {
+    (looks_timed(msg) && WHOLE_PAUSES.iter().any(|pause| msg.starts_with(pause)))
+        || is_cycle_in_order(msg)
 }
 
 /// Sequences of rising GC ids within a file, the latest first. One JVM makes one, and once
@@ -77,8 +79,8 @@ impl Sequence {
 }
 
 impl Sequences {
-    /// Adds the end of a whole collection. Says whether it takes up a sequence again that another
-    /// one had followed.
+    /// Adds a whole collection. Says whether it takes up a sequence again that another one had
+    /// followed.
     pub fn add(&mut self, id: u64, l: &Line) -> bool {
         let next = Sequence {
             id,
@@ -266,7 +268,8 @@ impl Run {
     pub fn extend(&mut self, l: &Line) {
         let is_exit = l.has_tag("exit") || l.msg == "Heap";
         // No JVM collects or stops at a safepoint before its banner.
-        let may_be_startup = l.gc_id.is_none() && !l.has_tag("safepoint") && !is_exit;
+        let may_be_startup =
+            l.gc_id.is_none() && !l.has_tag("safepoint") && !is_exit && !is_stall(l.msg);
         if let Some(file) = &mut self.file {
             Span::extend(&mut file.since.uptime, l.uptime);
             Span::extend(&mut file.since.wall, l.wall);

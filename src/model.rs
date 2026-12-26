@@ -87,6 +87,7 @@ pub struct Event {
     /// The event without its cause, such as `Pause Young (Normal)`.
     pub name: String,
     pub cause: Option<String>,
+    /// 0 for a cycle whose line has no length, as with ZGC on JDK 17.
     pub duration_ms: f64,
     pub heap: Option<Heap>,
     /// `None` if the log does not have it, as with `-Xlog:gc`, and for other collectors. Only
@@ -94,11 +95,69 @@ pub struct Event {
     #[serde(skip)]
     pub old_generation: Option<OldGeneration>,
     pub evacuation_failure: Option<EvacuationFailure>,
+    /// What the application allocated during this cycle and since the one before it. Only for ZGC,
+    /// and `None` if the log does not have it, as with `-Xlog:gc`.
+    #[serde(skip)]
+    pub allocated_kb: Option<u64>,
 }
 
 impl Event {
     pub fn is_pause(&self) -> bool {
         self.kind != Kind::Concurrent
+    }
+}
+
+/// Waits of single threads, while the others went on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct StallTimes {
+    pub count: u64,
+    pub total_ms: f64,
+    pub max_ms: f64,
+}
+
+impl StallTimes {
+    pub(crate) fn add(&mut self, ms: f64) {
+        self.count += 1;
+        self.total_ms += ms;
+        self.max_ms = self.max_ms.max(ms);
+    }
+}
+
+/// How often application threads had to wait for ZGC, or got no memory from it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize)]
+pub struct Stalls {
+    /// Waits for free memory.
+    pub allocation: StallTimes,
+    /// Waits for an object that was being moved.
+    pub relocation: StallTimes,
+    /// Allocations that failed with an `OutOfMemoryError`.
+    pub out_of_memory: u64,
+    /// Lines that are cut off or have an unknown form.
+    #[serde(skip)]
+    pub unread: u64,
+    /// Whether the log would show them. If not, their number says nothing.
+    #[serde(skip)]
+    pub are_logged: bool,
+}
+
+impl Stalls {
+    pub fn count(&self) -> u64 {
+        self.allocation.count + self.relocation.count
+    }
+
+    /// Whether they are more than what ZGC normally costs a thread.
+    pub fn are_serious(&self) -> bool {
+        /// The longest pause that ZGC was designed to make (JEP 333).
+        const LONG_RELOCATION_MS: f64 = 10.0;
+        self.allocation.count > 0 || self.relocation.max_ms >= LONG_RELOCATION_MS
+    }
+
+    pub fn total_ms(&self) -> f64 {
+        self.allocation.total_ms + self.relocation.total_ms
+    }
+
+    pub fn max_ms(&self) -> f64 {
+        self.allocation.max_ms.max(self.relocation.max_ms)
     }
 }
 
@@ -131,7 +190,7 @@ pub struct Log {
     /// The clock of all event times. `None` if no event has one.
     pub clock: Option<Clock>,
     pub events: Vec<Event>,
-    pub stalls: u64,
+    pub stalls: Stalls,
     pub safepoints: Vec<Safepoint>,
     /// Lines that look like a completed pause or concurrent phase but match no rule, and GC lines
     /// too long to read.

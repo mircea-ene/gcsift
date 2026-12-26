@@ -901,7 +901,7 @@ fn help_names_the_supported_collectors() {
     ] {
         let output = gcsift().args(args).output().unwrap();
         let help = String::from_utf8(output.stdout).unwrap();
-        for collector in ["G1", "Parallel", "Serial"] {
+        for collector in ["G1", "Parallel", "Serial", "ZGC"] {
             assert!(help.contains(collector), "{args:?}: {help}");
         }
     }
@@ -925,4 +925,57 @@ fn a_jvm_killed_in_a_nested_serial_pause_fails_the_check() {
     assert_eq!(output.status.code(), Some(1));
     let out = String::from_utf8(output.stdout).unwrap();
     assert!(out.contains("the log ends inside Pause Full"), "{out}");
+}
+
+#[test]
+fn zgc_stalls_show_in_every_command() {
+    let run = |args: &[&str]| {
+        let output = gcsift().args(args).output().unwrap();
+        let out = String::from_utf8(output.stdout).unwrap();
+        (output.status.code().unwrap(), out)
+    };
+    let [path, other] =
+        ["zgc.log", "zgc_generational.log"].map(|n| fixture(n).display().to_string());
+    let (code, out) = run(&["check", &path, "--max-pause", "200ms"]);
+    assert_eq!(code, 0, "{out}");
+    assert!(out.contains("PASS  longest stall: "), "{out}");
+    let (code, out) = run(&[
+        "check",
+        &path,
+        "--max-pause",
+        "200ms",
+        "--max-stall-ms",
+        "1ms",
+    ]);
+    assert_eq!(code, 1);
+    assert!(out.contains("FAIL  longest stall: "), "{out}");
+    let (code, out) = run(&["check", &path, "--max-full-gcs", "0"]);
+    assert_eq!(code, 1);
+    assert!(
+        out.contains("none is allowed without --max-stall-ms"),
+        "{out}"
+    );
+    let (code, out) = run(&["compare", &other, &path, "--fail-above", "1000"]);
+    assert_eq!(code, 1);
+    assert!(out.contains("FAIL  max stall is worse"), "{out}");
+    let help = run(&["check", "--help"]).1;
+    assert!(help.contains("--max-stall-ms"), "{help}");
+}
+
+#[test]
+fn running_out_of_memory_is_said_on_standard_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("gc.log");
+    let text = "[0.1s][info][gc] Using The Z Garbage Collector\n\
+                [1.0s][info][gc,phases] GC(0) Pause Mark Start 0.010ms\n\
+                [1.1s][info][gc] GC(0) Garbage Collection (Warmup) 9M(9%)->8M(8%)\n\
+                [1.2s][info][gc] Out Of Memory (main)\n";
+    std::fs::write(&log, text).unwrap();
+    let output = gcsift()
+        .args(["check", "--max-pause", "1ms"])
+        .arg(&log)
+        .output()
+        .unwrap();
+    let err = String::from_utf8(output.stderr).unwrap();
+    assert!(err.contains("ran out of memory"), "{err}");
 }

@@ -1,0 +1,690 @@
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] Initializing The Z Garbage Collector
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] Version: 25.0.5.1+2-LTS (release)
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] NUMA Support: Disabled
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] CPUs: 12 total, 12 available
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] Memory: 98304M
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] Large Page Support: Disabled
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] Address Space Size: unlimited
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] Reserved Space Type: Contiguous/Unrestricted/Complete
+[2026-12-26T03:59:19.804+0200][0.004s][info][gc,init] Reserved Space Size: 2G
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Min Capacity: 8M
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Initial Capacity: 128M
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Max Capacity: 128M
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Soft Max Capacity: 128M
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Page Size Medium: Range [2M, 4M]
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Pre-touch: Disabled
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Uncommit: Enabled
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Uncommit Delay: 300s
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] GC Workers for Old Generation: 1 (dynamic)
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] GC Workers for Young Generation: 1 (dynamic)
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] GC Workers Max: 1 (dynamic)
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc,init] Runtime Workers: 1
+[2026-12-26T03:59:19.804+0200][0.005s][info][gc     ] Using The Z Garbage Collector
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] CDS archive(s) mapped at: [0x00000fe000000000-0x00000fe000d98000-0x00000fe000d98000), size 14254080, SharedBaseAddress: 0x00000fe000000000, ArchiveRelocationMode: 1.
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] Compressed class space mapped at: 0x00000fe001000000-0x00000fe041000000, reserved size: 1073741824
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] UseCompressedClassPointers 1, UseCompactObjectHeaders 0
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] Narrow klass pointer bits 32, Max shift 3
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] Narrow klass base: 0x00000fe000000000, Narrow klass shift: 0
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] Encoding Range: [0x00000fe000000000 - 0x00000fe100000000), (4294967296 bytes)
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] Klass Range:    [0x00000fe000004000 - 0x00000fe041000000), (1090502656 bytes)
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] Klass ID Range:  [16384 - 1090519033) (1090502649)
+[2026-12-26T03:59:19.806+0200][0.006s][info][gc,metaspace] Protection zone: [0x00000fe000000000 - 0x00000fe000004000), (16384 bytes)
+[2026-12-26T03:59:19.819+0200][0.020s][info][gc          ] GC(0) Major Collection (Warmup)
+[2026-12-26T03:59:19.819+0200][0.020s][info][gc,task     ] GC(0) Using 1 Workers for Young Generation
+[2026-12-26T03:59:19.819+0200][0.020s][info][gc,task     ] GC(0) Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.819+0200][0.020s][info][gc,phases   ] GC(0) Y: Young Generation
+[2026-12-26T03:59:19.819+0200][0.020s][info][gc,phases   ] GC(0) Y: Pause Mark Start (Major) 0.004ms
+[2026-12-26T03:59:19.819+0200][0.020s][info][safepoint   ] Safepoint "ZMarkStartYoungAndOld", Time since last: 11950667 ns, Reaching safepoint: 23875 ns, At safepoint: 20833 ns, Leaving safepoint: 1375 ns, Total: 46083 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.820+0200][0.021s][info][gc,phases   ] GC(0) Y: Concurrent Mark 0.650ms
+[2026-12-26T03:59:19.820+0200][0.021s][info][gc,phases   ] GC(0) Y: Pause Mark End 0.003ms
+[2026-12-26T03:59:19.820+0200][0.021s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 683709 ns, Reaching safepoint: 18750 ns, At safepoint: 14791 ns, Leaving safepoint: 1084 ns, Total: 34625 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.820+0200][0.021s][info][gc,phases   ] GC(0) Y: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:19.820+0200][0.021s][info][gc,phases   ] GC(0) Y: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:19.820+0200][0.021s][info][gc,reloc    ] GC(0) Y: Using tenuring threshold: 1 (Computed)
+[2026-12-26T03:59:19.820+0200][0.021s][info][gc,phases   ] GC(0) Y: Concurrent Select Relocation Set 0.044ms
+[2026-12-26T03:59:19.820+0200][0.021s][info][gc,phases   ] GC(0) Y: Pause Relocate Start 0.002ms
+[2026-12-26T03:59:19.820+0200][0.021s][info][safepoint   ] Safepoint "ZRelocateStartYoung", Time since last: 104458 ns, Reaching safepoint: 19458 ns, At safepoint: 13209 ns, Leaving safepoint: 791 ns, Total: 33458 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,phases   ] GC(0) Y: Concurrent Relocate 0.228ms
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,alloc    ] GC(0) Y:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,alloc    ] GC(0) Y: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,load     ] GC(0) Y: Load: 2.52 (21%) / 2.47 (21%) / 2.94 (25%)
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,mmu      ] GC(0) Y: MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.9%, 20ms/100.0%, 50ms/100.0%, 100ms/100.0%
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,marking  ] GC(0) Y: Mark: 1 stripe(s), 2 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,nmethod  ] GC(0) Y: NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,metaspace] GC(0) Y: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,reloc    ] GC(0) Y:                        Candidates     Selected     In-Place         Size        Empty    Relocated 
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,reloc    ] GC(0) Y: Small Pages:                    7            5            0          14M           0M           1M 
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,reloc    ] GC(0) Y: Medium Pages:                   0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,reloc    ] GC(0) Y: Large Pages:                    0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,reloc    ] GC(0) Y: Forwarding Usage: 0M
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,reloc    ] GC(0) Y: Age Table:
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,reloc    ] GC(0) Y:                    Live             Garbage             Small              Medium             Large        
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,reloc    ] GC(0) Y: Eden               2M (2%)           11M (9%)           7 / 5              0 / 0              0 / 0        
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y: Min Capacity: 8M(6%)
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y: Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y: Heap Statistics:
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:      Free:      114M (89%)         108M (84%)         108M (84%)         116M (91%)         116M (91%)         104M (81%)    
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:      Used:       14M (11%)          20M (16%)          20M (16%)          12M (9%)           24M (19%)          12M (9%)     
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y: Young Generation Statistics:
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:      Used:       14M (11%)          20M (16%)          20M (16%)          12M (9%)     
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:      Live:         -                 2M (2%)            2M (2%)            2M (2%)     
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:   Garbage:         -                11M (9%)           11M (9%)            1M (1%)     
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y: Allocated:         -                 6M (5%)            6M (5%)            8M (7%)     
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y: Reclaimed:         -                  -                 0M (0%)           10M (8%)     
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y:  Promoted:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,heap     ] GC(0) Y: Compacted:         -                  -                  -                 1M (1%)     
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,phases   ] GC(0) Y: Young Generation 14M(11%)->12M(9%) 0.001s
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,phases   ] GC(0) O: Old Generation
+[2026-12-26T03:59:19.821+0200][0.021s][info][gc,phases   ] GC(0) O: Concurrent Mark 0.062ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Pause Mark End 0.003ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][safepoint   ] Safepoint "ZMarkEndOld", Time since last: 578709 ns, Reaching safepoint: 19166 ns, At safepoint: 16709 ns, Leaving safepoint: 1125 ns, Total: 37000 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Concurrent Process Non-Strong 0.115ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Concurrent Select Relocation Set 0.009ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,task     ] GC(0) O: Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,task     ] GC(0) O: Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Concurrent Remap Roots 0.076ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Pause Relocate Start 0.002ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][safepoint   ] Safepoint "ZRelocateStartOld", Time since last: 260333 ns, Reaching safepoint: 17667 ns, At safepoint: 12333 ns, Leaving safepoint: 1250 ns, Total: 31250 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Concurrent Relocate 0.010ms
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,alloc    ] GC(0) O:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,alloc    ] GC(0) O: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,load     ] GC(0) O: Load: 2.52 (21%) / 2.47 (21%) / 2.94 (25%)
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,mmu      ] GC(0) O: MMU: 2ms/99.3%, 5ms/99.7%, 10ms/99.9%, 20ms/99.9%, 50ms/100.0%, 100ms/100.0%
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,marking  ] GC(0) O: Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,nmethod  ] GC(0) O: NMethods: 79 registered, 4 unregistered
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,metaspace] GC(0) O: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,ref      ] GC(0) O:                       Encountered   Discovered     Enqueued 
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,ref      ] GC(0) O: Soft References:                2            0            0 
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,ref      ] GC(0) O: Weak References:                6            0            0 
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,ref      ] GC(0) O: Final References:               0            0            0 
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,ref      ] GC(0) O: Phantom References:             1            0            0 
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O: Min Capacity: 8M(6%)
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O: Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O: Heap Statistics:
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O:      Free:      114M (89%)         110M (86%)         106M (83%)         106M (83%)         116M (91%)         104M (81%)    
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O:      Used:       14M (11%)          18M (14%)          22M (17%)          22M (17%)          24M (19%)          12M (9%)     
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O: Old Generation Statistics:
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O:      Used:        0M (0%)            0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O:      Live:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O:   Garbage:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O: Allocated:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O: Reclaimed:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,heap     ] GC(0) O: Compacted:         -                  -                  -                 0M (0%)     
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc,phases   ] GC(0) O: Old Generation 16M(12%)->22M(17%) 0.000s
+[2026-12-26T03:59:19.821+0200][0.022s][info][gc          ] GC(0) Major Collection (Warmup) 14M(11%)->24M(19%) 0.002s
+[2026-12-26T03:59:19.822+0200][0.022s][info][gc          ] GC(1) Major Collection (Warmup)
+[2026-12-26T03:59:19.822+0200][0.022s][info][gc,task     ] GC(1) Using 1 Workers for Young Generation
+[2026-12-26T03:59:19.822+0200][0.022s][info][gc,task     ] GC(1) Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.822+0200][0.022s][info][gc,phases   ] GC(1) Y: Young Generation
+[2026-12-26T03:59:19.822+0200][0.022s][info][gc,phases   ] GC(1) Y: Pause Mark Start (Major) 0.002ms
+[2026-12-26T03:59:19.822+0200][0.022s][info][safepoint   ] Safepoint "ZMarkStartYoungAndOld", Time since last: 322708 ns, Reaching safepoint: 18292 ns, At safepoint: 12583 ns, Leaving safepoint: 875 ns, Total: 31750 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.822+0200][0.023s][info][gc,phases   ] GC(1) Y: Concurrent Mark 0.624ms
+[2026-12-26T03:59:19.822+0200][0.023s][info][gc,phases   ] GC(1) Y: Pause Mark End 0.001ms
+[2026-12-26T03:59:19.822+0200][0.023s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 655625 ns, Reaching safepoint: 18667 ns, At safepoint: 11042 ns, Leaving safepoint: 708 ns, Total: 30417 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.822+0200][0.023s][info][gc,phases   ] GC(1) Y: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:19.822+0200][0.023s][info][gc,phases   ] GC(1) Y: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:19.822+0200][0.023s][info][gc,reloc    ] GC(1) Y: Using tenuring threshold: 2 (Computed)
+[2026-12-26T03:59:19.822+0200][0.023s][info][gc,phases   ] GC(1) Y: Concurrent Select Relocation Set 0.054ms
+[2026-12-26T03:59:19.822+0200][0.023s][info][gc,phases   ] GC(1) Y: Pause Relocate Start 0.002ms
+[2026-12-26T03:59:19.822+0200][0.023s][info][safepoint   ] Safepoint "ZRelocateStartYoung", Time since last: 92792 ns, Reaching safepoint: 19791 ns, At safepoint: 12292 ns, Leaving safepoint: 792 ns, Total: 32875 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,phases   ] GC(1) Y: Concurrent Relocate 0.661ms
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,alloc    ] GC(1) Y:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,alloc    ] GC(1) Y: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,load     ] GC(1) Y: Load: 2.52 (21%) / 2.47 (21%) / 2.94 (25%)
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,mmu      ] GC(1) Y: MMU: 2ms/99.3%, 5ms/99.6%, 10ms/99.8%, 20ms/99.9%, 50ms/100.0%, 100ms/100.0%
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,marking  ] GC(1) Y: Mark: 1 stripe(s), 2 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,nmethod  ] GC(1) Y: NMethods: 81 registered, 4 unregistered
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,metaspace] GC(1) Y: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y:                        Candidates     Selected     In-Place         Size        Empty    Relocated 
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y: Small Pages:                   13           10            0          26M           0M           2M 
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y: Medium Pages:                   0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y: Large Pages:                    0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y: Forwarding Usage: 0M
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y: Age Table:
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y:                    Live             Garbage             Small              Medium             Large        
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y: Eden               2M (2%)           19M (15%)         11 / 9              0 / 0              0 / 0        
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,reloc    ] GC(1) Y: Survivor 1         2M (2%)            1M (2%)           2 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y: Min Capacity: 8M(6%)
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y: Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y: Heap Statistics:
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:      Free:      102M (80%)          96M (75%)          94M (73%)         102M (80%)         106M (83%)          90M (70%)    
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:      Used:       26M (20%)          32M (25%)          34M (27%)          26M (20%)          38M (30%)          22M (17%)    
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y: Young Generation Statistics:
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:      Used:       26M (20%)          32M (25%)          34M (27%)          26M (20%)    
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:      Live:         -                 4M (3%)            4M (3%)            4M (3%)     
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:   Garbage:         -                21M (17%)          21M (17%)           0M (1%)     
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y: Allocated:         -                 6M (5%)            8M (6%)           20M (16%)    
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y: Reclaimed:         -                  -                 0M (0%)           20M (16%)    
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y:  Promoted:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,heap     ] GC(1) Y: Compacted:         -                  -                  -                 3M (2%)     
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,phases   ] GC(1) Y: Young Generation 26M(20%)->26M(20%) 0.002s
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,phases   ] GC(1) O: Old Generation
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,phases   ] GC(1) O: Concurrent Mark 0.054ms
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,phases   ] GC(1) O: Pause Mark End 0.002ms
+[2026-12-26T03:59:19.823+0200][0.024s][info][safepoint   ] Safepoint "ZMarkEndOld", Time since last: 976791 ns, Reaching safepoint: 18125 ns, At safepoint: 11625 ns, Leaving safepoint: 792 ns, Total: 30542 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.823+0200][0.024s][info][gc,phases   ] GC(1) O: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,phases   ] GC(1) O: Concurrent Process Non-Strong 0.121ms
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,phases   ] GC(1) O: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,phases   ] GC(1) O: Concurrent Select Relocation Set 0.009ms
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,task     ] GC(1) O: Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,task     ] GC(1) O: Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,phases   ] GC(1) O: Concurrent Remap Roots 0.068ms
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,phases   ] GC(1) O: Pause Relocate Start 0.002ms
+[2026-12-26T03:59:19.824+0200][0.024s][info][safepoint   ] Safepoint "ZRelocateStartOld", Time since last: 245750 ns, Reaching safepoint: 17708 ns, At safepoint: 10959 ns, Leaving safepoint: 708 ns, Total: 29375 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,phases   ] GC(1) O: Concurrent Relocate 0.009ms
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,alloc    ] GC(1) O:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,alloc    ] GC(1) O: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,load     ] GC(1) O: Load: 2.52 (21%) / 2.47 (21%) / 2.94 (25%)
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,mmu      ] GC(1) O: MMU: 2ms/99.3%, 5ms/99.6%, 10ms/99.8%, 20ms/99.9%, 50ms/100.0%, 100ms/100.0%
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,marking  ] GC(1) O: Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,nmethod  ] GC(1) O: NMethods: 81 registered, 4 unregistered
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,metaspace] GC(1) O: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,ref      ] GC(1) O:                       Encountered   Discovered     Enqueued 
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,ref      ] GC(1) O: Soft References:                2            0            0 
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,ref      ] GC(1) O: Weak References:                6            0            0 
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,ref      ] GC(1) O: Final References:               0            0            0 
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,ref      ] GC(1) O: Phantom References:             1            0            0 
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O: Min Capacity: 8M(6%)
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O: Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O: Heap Statistics:
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O:      Free:      102M (80%)          96M (75%)          94M (73%)          94M (73%)         106M (83%)          90M (70%)    
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O:      Used:       26M (20%)          32M (25%)          34M (27%)          34M (27%)          38M (30%)          22M (17%)    
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O: Old Generation Statistics:
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O:      Used:        0M (0%)            0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O:      Live:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O:   Garbage:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O: Allocated:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O: Reclaimed:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,heap     ] GC(1) O: Compacted:         -                  -                  -                 0M (0%)     
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc,phases   ] GC(1) O: Old Generation 30M(23%)->34M(27%) 0.000s
+[2026-12-26T03:59:19.824+0200][0.024s][info][gc          ] GC(1) Major Collection (Warmup) 26M(20%)->38M(30%) 0.002s
+[2026-12-26T03:59:19.824+0200][0.025s][info][gc          ] GC(2) Major Collection (Warmup)
+[2026-12-26T03:59:19.824+0200][0.025s][info][gc,task     ] GC(2) Using 1 Workers for Young Generation
+[2026-12-26T03:59:19.824+0200][0.025s][info][gc,task     ] GC(2) Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.824+0200][0.025s][info][gc,phases   ] GC(2) Y: Young Generation
+[2026-12-26T03:59:19.824+0200][0.025s][info][gc,phases   ] GC(2) Y: Pause Mark Start (Major) 0.002ms
+[2026-12-26T03:59:19.824+0200][0.025s][info][safepoint   ] Safepoint "ZMarkStartYoungAndOld", Time since last: 385333 ns, Reaching safepoint: 17834 ns, At safepoint: 12208 ns, Leaving safepoint: 833 ns, Total: 30875 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.825+0200][0.025s][info][gc,phases   ] GC(2) Y: Concurrent Mark 0.803ms
+[2026-12-26T03:59:19.825+0200][0.026s][info][gc,phases   ] GC(2) Y: Pause Mark End 0.002ms
+[2026-12-26T03:59:19.825+0200][0.026s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 825125 ns, Reaching safepoint: 17875 ns, At safepoint: 9584 ns, Leaving safepoint: 666 ns, Total: 28125 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.825+0200][0.026s][info][gc,phases   ] GC(2) Y: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:19.825+0200][0.026s][info][gc,phases   ] GC(2) Y: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:19.825+0200][0.026s][info][gc,reloc    ] GC(2) Y: Using tenuring threshold: 2 (Computed)
+[2026-12-26T03:59:19.825+0200][0.026s][info][gc,phases   ] GC(2) Y: Concurrent Select Relocation Set 0.288ms
+[2026-12-26T03:59:19.825+0200][0.026s][info][gc,phases   ] GC(2) Y: Pause Relocate Start 0.001ms
+[2026-12-26T03:59:19.825+0200][0.026s][info][safepoint   ] Safepoint "ZRelocateStartYoung", Time since last: 327292 ns, Reaching safepoint: 18417 ns, At safepoint: 8916 ns, Leaving safepoint: 625 ns, Total: 27958 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.826+0200][0.027s][info][gc,phases   ] GC(2) Y: Concurrent Relocate 1.156ms
+[2026-12-26T03:59:19.826+0200][0.027s][info][gc,alloc    ] GC(2) Y:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:19.826+0200][0.027s][info][gc,alloc    ] GC(2) Y: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:19.826+0200][0.027s][info][gc,load     ] GC(2) Y: Load: 2.52 (21%) / 2.47 (21%) / 2.94 (25%)
+[2026-12-26T03:59:19.826+0200][0.027s][info][gc,mmu      ] GC(2) Y: MMU: 2ms/99.3%, 5ms/99.5%, 10ms/99.7%, 20ms/99.9%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,marking  ] GC(2) Y: Mark: 1 stripe(s), 2 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,nmethod  ] GC(2) Y: NMethods: 81 registered, 4 unregistered
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,metaspace] GC(2) Y: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y:                        Candidates     Selected     In-Place         Size        Empty    Relocated 
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y: Small Pages:                   20           15            0          40M           0M           4M 
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y: Medium Pages:                   0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y: Large Pages:                    0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y: Forwarding Usage: 0M
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y: Age Table:
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y:                    Live             Garbage             Small              Medium             Large        
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y: Eden               3M (3%)           26M (21%)         15 / 13             0 / 0              0 / 0        
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y: Survivor 1         2M (2%)            1M (1%)           2 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,reloc    ] GC(2) Y: Survivor 2         2M (2%)            3M (3%)           3 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y: Min Capacity: 8M(6%)
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y: Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y: Heap Statistics:
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:      Free:       88M (69%)          80M (62%)          76M (59%)          84M (66%)          94M (73%)          70M (55%)    
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:      Used:       40M (31%)          48M (38%)          52M (41%)          44M (34%)          58M (45%)          34M (27%)    
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y: Young Generation Statistics:
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:      Used:       40M (31%)          48M (38%)          50M (39%)          38M (30%)    
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:      Live:         -                 7M (6%)            6M (5%)            5M (5%)     
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:   Garbage:         -                32M (25%)          31M (24%)           0M (0%)     
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y: Allocated:         -                 8M (6%)           12M (9%)           32M (25%)    
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y: Reclaimed:         -                  -                 0M (1%)           32M (25%)    
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y:  Promoted:         -                  -                 1M (1%)            2M (2%)     
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,heap     ] GC(2) Y: Compacted:         -                  -                  -                 3M (3%)     
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,phases   ] GC(2) Y: Young Generation 40M(31%)->44M(34%) 0.002s
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,phases   ] GC(2) O: Old Generation
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc          ] GC(3) Minor Collection (Allocation Rate)
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,task     ] GC(3) Using 1 Workers for Young Generation
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,phases   ] GC(2) O: Concurrent Mark 0.058ms
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,phases   ] GC(3) y: Young Generation
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,phases   ] GC(2) O: Pause Mark End 0.002ms
+[2026-12-26T03:59:19.827+0200][0.027s][info][safepoint   ] Safepoint "ZMarkEndOld", Time since last: 1493500 ns, Reaching safepoint: 18209 ns, At safepoint: 12125 ns, Leaving safepoint: 833 ns, Total: 31167 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,phases   ] GC(2) O: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:19.827+0200][0.027s][info][gc,phases   ] GC(3) y: Pause Mark Start 0.002ms
+[2026-12-26T03:59:19.827+0200][0.027s][info][safepoint   ] Safepoint "ZMarkStartYoung", Time since last: 24958 ns, Reaching safepoint: 19375 ns, At safepoint: 12375 ns, Leaving safepoint: 1542 ns, Total: 33292 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(2) O: Concurrent Process Non-Strong 0.156ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(2) O: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(2) O: Concurrent Select Relocation Set 0.008ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(3) y: Concurrent Mark 0.391ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(3) y: Pause Mark End 0.001ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 420167 ns, Reaching safepoint: 17750 ns, At safepoint: 9833 ns, Leaving safepoint: 750 ns, Total: 28333 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(3) y: Concurrent Mark Continue 0.029ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(3) y: Pause Mark End 0.001ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 49500 ns, Reaching safepoint: 17167 ns, At safepoint: 10541 ns, Leaving safepoint: 792 ns, Total: 28500 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(3) y: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(3) y: Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,reloc    ] GC(3) y: Using tenuring threshold: 2 (Computed)
+[2026-12-26T03:59:19.827+0200][0.028s][info][gc,phases   ] GC(3) y: Concurrent Select Relocation Set 0.057ms
+[2026-12-26T03:59:19.828+0200][0.028s][info][gc,phases   ] GC(3) y: Pause Relocate Start 0.001ms
+[2026-12-26T03:59:19.828+0200][0.028s][info][safepoint   ] Safepoint "ZRelocateStartYoung", Time since last: 94083 ns, Reaching safepoint: 17542 ns, At safepoint: 13625 ns, Leaving safepoint: 792 ns, Total: 31959 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,phases   ] GC(3) y: Concurrent Relocate 0.625ms
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,alloc    ] GC(3) y:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,alloc    ] GC(3) y: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,load     ] GC(3) y: Load: 2.52 (21%) / 2.47 (21%) / 2.94 (25%)
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,mmu      ] GC(3) y: MMU: 2ms/99.3%, 5ms/99.5%, 10ms/99.7%, 20ms/99.8%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,marking  ] GC(3) y: Mark: 1 stripe(s), 3 proactive flush(es), 2 terminate flush(es), 0 completion(s), 1 continuation(s) 
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,nmethod  ] GC(3) y: NMethods: 79 registered, 6 unregistered
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,metaspace] GC(3) y: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y:                        Candidates     Selected     In-Place         Size        Empty    Relocated 
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y: Small Pages:                   22           16            0          44M           0M           4M 
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y: Medium Pages:                   0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y: Large Pages:                    0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y: Forwarding Usage: 0M
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y: Age Table:
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y:                    Live             Garbage             Small              Medium             Large        
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y: Eden               4M (3%)           29M (23%)         17 / 14             0 / 0              0 / 0        
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y: Survivor 1         3M (3%)            2M (2%)           3 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,reloc    ] GC(3) y: Survivor 2         2M (2%)            1M (1%)           2 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y: Min Capacity: 8M(6%)
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y: Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y: Heap Statistics:
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:      Free:       78M (61%)          70M (55%)          70M (55%)          88M (69%)          90M (70%)          66M (52%)    
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:      Used:       50M (39%)          58M (45%)          58M (45%)          40M (31%)          62M (48%)          38M (30%)    
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y: Young Generation Statistics:
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:      Used:       44M (34%)          52M (41%)          50M (39%)          30M (23%)    
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:      Live:         -                10M (8%)            8M (6%)            7M (6%)     
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:   Garbage:         -                33M (27%)          33M (27%)           0M (1%)     
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y: Allocated:         -                 8M (6%)            8M (6%)           21M (17%)    
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y: Reclaimed:         -                  -                 0M (0%)           33M (26%)    
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y:  Promoted:         -                  -                 1M (2%)            2M (2%)     
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,heap     ] GC(3) y: Compacted:         -                  -                  -                 4M (3%)     
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,phases   ] GC(3) y: Young Generation 50M(39%)->40M(31%) 0.001s
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc          ] GC(3) Minor Collection (Allocation Rate) 50M(39%)->44M(34%) 0.002s
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,task     ] GC(2) O: Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.828+0200][0.029s][info][gc,task     ] GC(2) O: Using 1 Workers for Old Generation
+[2026-12-26T03:59:19.829+0200][0.029s][info][gc,phases   ] GC(2) O: Concurrent Remap Roots 0.079ms
+[2026-12-26T03:59:19.829+0200][0.029s][info][gc,phases   ] GC(2) O: Pause Relocate Start 0.001ms
+[2026-12-26T03:59:19.829+0200][0.029s][info][safepoint   ] Safepoint "ZRelocateStartOld", Time since last: 988208 ns, Reaching safepoint: 17625 ns, At safepoint: 14583 ns, Leaving safepoint: 750 ns, Total: 32958 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.829+0200][0.029s][info][gc          ] GC(4) Minor Collection (Allocation Rate)
+[2026-12-26T03:59:19.829+0200][0.029s][info][gc,phases   ] GC(2) O: Concurrent Relocate 0.010ms
+[2026-12-26T03:59:19.829+0200][0.029s][info][gc,task     ] GC(4) Using 1 Workers for Young Generation
+[2026-12-26T03:59:19.829+0200][0.029s][info][gc,phases   ] GC(4) y: Young Generation
+[2026-12-26T03:59:19.829+0200][0.029s][info][gc,phases   ] GC(4) y: Pause Mark Start 0.001ms
+[2026-12-26T03:59:19.829+0200][0.029s][info][safepoint   ] Safepoint "ZMarkStartYoung", Time since last: 61709 ns, Reaching safepoint: 17291 ns, At safepoint: 9959 ns, Leaving safepoint: 666 ns, Total: 27916 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.829+0200][0.029s][info][gc,phases   ] GC(4) y: Concurrent Mark 0.231ms
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,phases   ] GC(4) y: Pause Mark End 0.002ms
+[2026-12-26T03:59:19.829+0200][0.030s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 256875 ns, Reaching safepoint: 17709 ns, At safepoint: 10750 ns, Leaving safepoint: 583 ns, Total: 29042 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,phases   ] GC(4) y: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,phases   ] GC(4) y: Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Using tenuring threshold: 3 (Computed)
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,phases   ] GC(4) y: Concurrent Select Relocation Set 0.039ms
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,phases   ] GC(4) y: Pause Relocate Start 0.001ms
+[2026-12-26T03:59:19.829+0200][0.030s][info][safepoint   ] Safepoint "ZRelocateStartYoung", Time since last: 78125 ns, Reaching safepoint: 17292 ns, At safepoint: 10541 ns, Leaving safepoint: 750 ns, Total: 28583 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,phases   ] GC(4) y: Concurrent Relocate 0.297ms
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,alloc    ] GC(4) y:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,alloc    ] GC(4) y: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,load     ] GC(4) y: Load: 2.52 (21%) / 2.47 (21%) / 2.94 (25%)
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,mmu      ] GC(4) y: MMU: 2ms/99.3%, 5ms/99.5%, 10ms/99.6%, 20ms/99.8%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,marking  ] GC(4) y: Mark: 1 stripe(s), 2 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,nmethod  ] GC(4) y: NMethods: 79 registered, 6 unregistered
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,metaspace] GC(4) y: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y:                        Candidates     Selected     In-Place         Size        Empty    Relocated 
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Small Pages:                   19           12            0          38M           2M           2M 
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Medium Pages:                   0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Large Pages:                    0            0            0           0M           0M           0M 
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Forwarding Usage: 0M
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Age Table:
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y:                    Live             Garbage             Small              Medium             Large        
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Eden               2M (2%)           21M (17%)         12 / 10             0 / 0              0 / 0        
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Survivor 1         4M (3%)            3M (3%)           4 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,reloc    ] GC(4) y: Survivor 2         3M (3%)            2M (2%)           3 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,heap     ] GC(4) y: Min Capacity: 8M(6%)
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,heap     ] GC(4) y: Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,heap     ] GC(4) y: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,heap     ] GC(4) y: Heap Statistics:
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,heap     ] GC(4) y:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:19.829+0200][0.030s][info][gc,heap     ] GC(4) y:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y:      Free:       80M (62%)          76M (59%)          76M (59%)          88M (69%)          90M (70%)          72M (56%)    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y:      Used:       48M (38%)          52M (41%)          52M (41%)          40M (31%)          56M (44%)          38M (30%)    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y: Young Generation Statistics:
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y:      Used:       38M (30%)          42M (33%)          42M (33%)          30M (23%)    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y:      Live:         -                10M (8%)           10M (8%)           10M (8%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y:   Garbage:         -                27M (22%)          25M (20%)           0M (1%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y: Allocated:         -                 4M (3%)            6M (5%)           18M (15%)    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y: Reclaimed:         -                  -                 2M (2%)           26M (21%)    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y:  Promoted:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(4) y: Compacted:         -                  -                  -                 3M (2%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,phases   ] GC(4) y: Young Generation 48M(38%)->40M(31%) 0.001s
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc          ] GC(4) Minor Collection (Allocation Rate) 46M(36%)->44M(34%) 0.001s
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,alloc    ] GC(2) O:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,alloc    ] GC(2) O: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,load     ] GC(2) O: Load: 2.52 (21%) / 2.47 (21%) / 2.94 (25%)
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,mmu      ] GC(2) O: MMU: 2ms/99.3%, 5ms/99.5%, 10ms/99.6%, 20ms/99.8%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,marking  ] GC(2) O: Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,nmethod  ] GC(2) O: NMethods: 79 registered, 6 unregistered
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,metaspace] GC(2) O: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,ref      ] GC(2) O:                       Encountered   Discovered     Enqueued 
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,ref      ] GC(2) O: Soft References:                2            0            0 
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,ref      ] GC(2) O: Weak References:                6            0            0 
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,ref      ] GC(2) O: Final References:               0            0            0 
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,ref      ] GC(2) O: Phantom References:             1            0            0 
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O: Min Capacity: 8M(6%)
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O: Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O: Heap Statistics:
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O:      Free:       88M (69%)          78M (61%)          82M (64%)          82M (64%)          94M (73%)          66M (52%)    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O:      Used:       40M (31%)          50M (39%)          46M (36%)          46M (36%)          62M (48%)          34M (27%)    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O: Old Generation Statistics:
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O:      Used:        0M (0%)            6M (5%)           10M (8%)           10M (8%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O:      Live:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O:   Garbage:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O: Allocated:         -                 6M (5%)           10M (8%)           10M (8%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O: Reclaimed:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,heap     ] GC(2) O: Compacted:         -                  -                  -                 0M (0%)     
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc,phases   ] GC(2) O: Old Generation 48M(38%)->46M(36%) 0.003s
+[2026-12-26T03:59:19.830+0200][0.030s][info][gc          ] GC(2) Major Collection (Warmup) 40M(31%)->48M(38%) 0.006s
+[2026-12-26T03:59:24.816+0200][5.017s][info][gc          ] GC(4093) Minor Collection (Allocation Rate)
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,task     ] GC(4093) Using 1 Workers for Young Generation
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,phases   ] GC(4093) y: Young Generation
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,phases   ] GC(4093) y: Pause Mark Start 0.001ms
+[2026-12-26T03:59:24.817+0200][5.017s][info][safepoint   ] Safepoint "ZMarkStartYoung", Time since last: 958833 ns, Reaching safepoint: 17667 ns, At safepoint: 10708 ns, Leaving safepoint: 667 ns, Total: 29042 ns, Threads: 1 runnable, 10 total
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,phases   ] GC(4093) y: Concurrent Mark 0.303ms
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,phases   ] GC(4093) y: Pause Mark End 0.001ms
+[2026-12-26T03:59:24.817+0200][5.017s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 325708 ns, Reaching safepoint: 334 ns, At safepoint: 10375 ns, Leaving safepoint: 83 ns, Total: 10792 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,phases   ] GC(4093) y: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,phases   ] GC(4093) y: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,reloc    ] GC(4093) y: Using tenuring threshold: 3 (Computed)
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,phases   ] GC(4093) y: Concurrent Select Relocation Set 0.024ms
+[2026-12-26T03:59:24.817+0200][5.017s][info][gc,phases   ] GC(4093) y: Pause Relocate Start 0.001ms
+[2026-12-26T03:59:24.817+0200][5.018s][info][safepoint   ] Safepoint "ZRelocateStartYoung", Time since last: 57083 ns, Reaching safepoint: 292 ns, At safepoint: 9542 ns, Leaving safepoint: 125 ns, Total: 9959 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc          ] Allocation Stall (main) 0.365ms
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,phases   ] GC(4093) y: Concurrent Relocate 0.391ms
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,alloc    ] GC(4093) y:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,alloc    ] GC(4093) y: Allocation Stalls:          0                1                1                0         
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,load     ] GC(4093) y: Load: 2.40 (20%) / 2.44 (20%) / 2.93 (24%)
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,mmu      ] GC(4093) y: MMU: 2ms/98.8%, 5ms/99.3%, 10ms/99.4%, 20ms/99.5%, 50ms/99.5%, 100ms/99.6%
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,marking  ] GC(4093) y: Mark: 1 stripe(s), 2 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,nmethod  ] GC(4093) y: NMethods: 84 registered, 15 unregistered
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,metaspace] GC(4093) y: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y:                        Candidates     Selected     In-Place         Size        Empty    Relocated 
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y: Small Pages:                   21           15            1          42M           0M           4M 
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y: Medium Pages:                   0            0            0           0M           0M           0M 
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y: Large Pages:                    0            0            0           0M           0M           0M 
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y: Forwarding Usage: 0M
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y: Age Table:
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y:                    Live             Garbage             Small              Medium             Large        
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y: Eden               4M (3%)           29M (23%)         17 / 14             0 / 0              0 / 0        
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y: Survivor 1         3M (3%)            0M (0%)           2 / 0              0 / 0              0 / 0        
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,reloc    ] GC(4093) y: Survivor 2         2M (2%)            1M (1%)           2 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,heap     ] GC(4093) y: Min Capacity: 8M(6%)
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,heap     ] GC(4093) y: Max Capacity: 128M(100%)
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,heap     ] GC(4093) y: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:24.817+0200][5.018s][info][gc,heap     ] GC(4093) y: Heap Statistics:
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:      Free:        2M (2%)            0M (0%)            0M (0%)           18M (14%)          20M (16%)           0M (0%)     
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:      Used:      126M (98%)         128M (100%)        128M (100%)        110M (86%)         128M (100%)        108M (84%)    
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y: Young Generation Statistics:
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:      Used:       42M (33%)          44M (34%)          44M (34%)          26M (20%)    
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:      Live:         -                10M (8%)           10M (8%)           10M (8%)     
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:   Garbage:         -                31M (25%)          31M (25%)           0M (0%)     
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y: Allocated:         -                 2M (2%)            2M (2%)           15M (12%)    
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y: Reclaimed:         -                  -                 0M (0%)           31M (24%)    
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y:  Promoted:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,heap     ] GC(4093) y: Compacted:         -                  -                  -                 4M (4%)     
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,phases   ] GC(4093) y: Young Generation 126M(98%)->110M(86%) 0.001s
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc          ] GC(4093) Minor Collection (Allocation Rate) 126M(98%)->114M(89%) 0.001s
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc          ] GC(4094) Major Collection (System.gc())
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,task     ] GC(4094) Using 1 Workers for Young Generation
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,task     ] GC(4094) Using 1 Workers for Old Generation
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,phases   ] GC(4094) Y: Young Generation (Promote All)
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,phases   ] GC(4094) Y: Pause Mark Start 0.001ms
+[2026-12-26T03:59:24.818+0200][5.018s][info][safepoint   ] Safepoint "ZMarkStartYoung", Time since last: 675708 ns, Reaching safepoint: 250 ns, At safepoint: 10167 ns, Leaving safepoint: 125 ns, Total: 10542 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,phases   ] GC(4094) Y: Concurrent Mark 0.279ms
+[2026-12-26T03:59:24.818+0200][5.018s][info][gc,phases   ] GC(4094) Y: Pause Mark End 0.001ms
+[2026-12-26T03:59:24.818+0200][5.019s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 299416 ns, Reaching safepoint: 292 ns, At safepoint: 10583 ns, Leaving safepoint: 125 ns, Total: 11000 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Using tenuring threshold: 0 (Promote All)
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Select Relocation Set 0.117ms
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,phases   ] GC(4094) Y: Pause Relocate Start 0.001ms
+[2026-12-26T03:59:24.818+0200][5.019s][info][safepoint   ] Safepoint "ZRelocateStartYoung", Time since last: 152917 ns, Reaching safepoint: 292 ns, At safepoint: 9458 ns, Leaving safepoint: 83 ns, Total: 9833 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Relocate 0.212ms
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,alloc    ] GC(4094) Y:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,alloc    ] GC(4094) Y: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,load     ] GC(4094) Y: Load: 2.40 (20%) / 2.44 (20%) / 2.93 (24%)
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,mmu      ] GC(4094) Y: MMU: 2ms/98.8%, 5ms/99.3%, 10ms/99.4%, 20ms/99.5%, 50ms/99.5%, 100ms/99.6%
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,marking  ] GC(4094) Y: Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,nmethod  ] GC(4094) Y: NMethods: 84 registered, 15 unregistered
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,metaspace] GC(4094) Y: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y:                        Candidates     Selected     In-Place         Size        Empty    Relocated 
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Small Pages:                   15            8            0          30M           0M           2M 
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Medium Pages:                   0            0            0           0M           0M           0M 
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Large Pages:                    0            0            0           0M           0M           0M 
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Forwarding Usage: 0M
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Age Table:
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y:                    Live             Garbage             Small              Medium             Large        
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Eden               1M (2%)           14M (11%)          8 / 7              0 / 0              0 / 0        
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Survivor 1         4M (3%)            1M (2%)           3 / 0              0 / 0              0 / 0        
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Survivor 2         3M (3%)            0M (0%)           2 / 0              0 / 0              0 / 0        
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Survivor 3         2M (2%)            1M (1%)           2 / 1              0 / 0              0 / 0        
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y: Min Capacity: 8M(6%)
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y: Max Capacity: 128M(100%)
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y: Heap Statistics:
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y:      Free:       14M (11%)          14M (11%)          14M (11%)          30M (23%)          30M (23%)          12M (9%)     
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y:      Used:      114M (89%)         114M (89%)         114M (89%)          98M (77%)         116M (91%)          98M (77%)    
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y: Young Generation Statistics:
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y:      Used:       30M (23%)          30M (23%)          20M (16%)           0M (0%)     
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y:      Live:         -                12M (10%)           2M (2%)            0M (0%)     
+[2026-12-26T03:59:24.818+0200][5.019s][info][gc,heap     ] GC(4094) Y:   Garbage:         -                17M (14%)          17M (13%)           0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y: Allocated:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y: Reclaimed:         -                  -                 0M (0%)           17M (14%)    
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y:  Promoted:         -                  -                 9M (8%)           12M (10%)    
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y: Compacted:         -                  -                  -                 0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Young Generation (Promote All) 114M(89%)->98M(77%) 0.001s
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Young Generation (Collect Roots)
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Pause Mark Start (Major) 0.002ms
+[2026-12-26T03:59:24.819+0200][5.019s][info][safepoint   ] Safepoint "ZMarkStartYoungAndOld", Time since last: 423542 ns, Reaching safepoint: 292 ns, At safepoint: 10291 ns, Leaving safepoint: 125 ns, Total: 10708 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Mark 0.178ms
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Pause Mark End 0.001ms
+[2026-12-26T03:59:24.819+0200][5.019s][info][safepoint   ] Safepoint "ZMarkEndYoung", Time since last: 199042 ns, Reaching safepoint: 333 ns, At safepoint: 10084 ns, Leaving safepoint: 125 ns, Total: 10542 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,reloc    ] GC(4094) Y: Using tenuring threshold: 0 (Computed)
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Select Relocation Set 0.029ms
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Pause Relocate Start 0.001ms
+[2026-12-26T03:59:24.819+0200][5.019s][info][safepoint   ] Safepoint "ZRelocateStartYoung", Time since last: 63500 ns, Reaching safepoint: 208 ns, At safepoint: 9625 ns, Leaving safepoint: 83 ns, Total: 9916 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,phases   ] GC(4094) Y: Concurrent Relocate 0.012ms
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,alloc    ] GC(4094) Y:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,alloc    ] GC(4094) Y: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,load     ] GC(4094) Y: Load: 2.40 (20%) / 2.44 (20%) / 2.93 (24%)
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,mmu      ] GC(4094) Y: MMU: 2ms/98.8%, 5ms/99.3%, 10ms/99.4%, 20ms/99.5%, 50ms/99.5%, 100ms/99.6%
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,marking  ] GC(4094) Y: Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,nmethod  ] GC(4094) Y: NMethods: 84 registered, 15 unregistered
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,metaspace] GC(4094) Y: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y: Min Capacity: 8M(6%)
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y: Max Capacity: 128M(100%)
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y: Heap Statistics:
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y:      Free:       30M (23%)          30M (23%)          30M (23%)          30M (23%)          30M (23%)          30M (23%)    
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y:      Used:       98M (77%)          98M (77%)          98M (77%)          98M (77%)          98M (77%)          98M (77%)    
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y: Young Generation Statistics:
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:24.819+0200][5.019s][info][gc,heap     ] GC(4094) Y:      Used:        0M (0%)            0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.020s][info][gc,heap     ] GC(4094) Y:      Live:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.020s][info][gc,heap     ] GC(4094) Y:   Garbage:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.020s][info][gc,heap     ] GC(4094) Y: Allocated:         -                 0M (0%)            0M (0%)            0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.020s][info][gc,heap     ] GC(4094) Y: Reclaimed:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.020s][info][gc,heap     ] GC(4094) Y:  Promoted:         -                  -                 0M (0%)            0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.020s][info][gc,heap     ] GC(4094) Y: Compacted:         -                  -                  -                 0M (0%)     
+[2026-12-26T03:59:24.819+0200][5.020s][info][gc,phases   ] GC(4094) Y: Young Generation (Collect Roots) 98M(77%)->98M(77%) 0.000s
+[2026-12-26T03:59:24.819+0200][5.020s][info][gc,phases   ] GC(4094) O: Old Generation
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,phases   ] GC(4094) O: Concurrent Mark 0.617ms
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,phases   ] GC(4094) O: Pause Mark End 0.002ms
+[2026-12-26T03:59:24.820+0200][5.020s][info][safepoint   ] Safepoint "ZMarkEndOld", Time since last: 791917 ns, Reaching safepoint: 250 ns, At safepoint: 9833 ns, Leaving safepoint: 84 ns, Total: 10167 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,phases   ] GC(4094) O: Concurrent Mark Free 0.000ms
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,phases   ] GC(4094) O: Concurrent Process Non-Strong 0.103ms
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,phases   ] GC(4094) O: Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,phases   ] GC(4094) O: Concurrent Select Relocation Set 0.023ms
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,task     ] GC(4094) O: Using 1 Workers for Old Generation
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,task     ] GC(4094) O: Using 1 Workers for Old Generation
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,phases   ] GC(4094) O: Concurrent Remap Roots 0.064ms
+[2026-12-26T03:59:24.820+0200][5.020s][info][gc,phases   ] GC(4094) O: Pause Relocate Start 0.001ms
+[2026-12-26T03:59:24.820+0200][5.020s][info][safepoint   ] Safepoint "ZRelocateStartOld", Time since last: 237833 ns, Reaching safepoint: 208 ns, At safepoint: 8500 ns, Leaving safepoint: 125 ns, Total: 8833 ns, Threads: 0 runnable, 10 total
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,phases   ] GC(4094) O: Concurrent Relocate 0.312ms
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,alloc    ] GC(4094) O:                         Mark Start        Mark End      Relocate Start    Relocate End   
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,alloc    ] GC(4094) O: Allocation Stalls:          0                0                0                0         
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,load     ] GC(4094) O: Load: 2.40 (20%) / 2.44 (20%) / 2.93 (24%)
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,mmu      ] GC(4094) O: MMU: 2ms/98.8%, 5ms/99.3%, 10ms/99.4%, 20ms/99.5%, 50ms/99.5%, 100ms/99.6%
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,marking  ] GC(4094) O: Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,nmethod  ] GC(4094) O: NMethods: 83 registered, 16 unregistered
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,metaspace] GC(4094) O: Metaspace: 0M used, 0M committed, 1088M reserved
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,ref      ] GC(4094) O:                       Encountered   Discovered     Enqueued 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,ref      ] GC(4094) O: Soft References:                0            0            0 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,ref      ] GC(4094) O: Weak References:                6            0            0 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,ref      ] GC(4094) O: Final References:               0            0            0 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,ref      ] GC(4094) O: Phantom References:             1            1            0 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,reloc    ] GC(4094) O:                        Candidates     Selected     In-Place         Size        Empty    Relocated 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,reloc    ] GC(4094) O: Small Pages:                   49            4            0          98M          88M           0M 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,reloc    ] GC(4094) O: Medium Pages:                   0            0            0           0M           0M           0M 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,reloc    ] GC(4094) O: Large Pages:                    0            0            0           0M           0M           0M 
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,reloc    ] GC(4094) O: Forwarding Usage: 0M
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O: Min Capacity: 8M(6%)
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O: Max Capacity: 128M(100%)
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O: Soft Max Capacity: 128M(100%)
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O: Heap Statistics:
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O:                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O:  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O:      Free:       30M (23%)          30M (23%)         118M (92%)         126M (98%)         126M (98%)          30M (23%)    
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O:      Used:       98M (77%)          98M (77%)          10M (8%)            2M (2%)           98M (77%)           2M (2%)     
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O: Old Generation Statistics:
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O:                Mark Start          Mark End        Relocate Start      Relocate End    
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O:      Used:       98M (77%)          98M (77%)          10M (8%)            2M (2%)     
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O:      Live:         -                 0M (1%)            0M (1%)            0M (1%)     
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O:   Garbage:         -                97M (76%)           9M (7%)            0M (0%)     
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O: Allocated:         -                 0M (0%)            0M (0%)            1M (1%)     
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O: Reclaimed:         -                  -                88M (69%)          97M (76%)    
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,heap     ] GC(4094) O: Compacted:         -                  -                  -                 0M (1%)     
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc,phases   ] GC(4094) O: Old Generation 98M(77%)->2M(2%) 0.001s
+[2026-12-26T03:59:24.820+0200][5.021s][info][gc          ] GC(4094) Major Collection (System.gc()) 114M(89%)->2M(2%) 0.003s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,exit     ] Stopping ZGC
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ] === Garbage Collection Statistics =======================================================================================================================
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]                                                              Last 10s              Last 10m              Last 10h                Total
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]                                                              Avg / Max             Avg / Max             Avg / Max             Avg / Max
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]        Contention: Mark Segment Reset Contention                     0 / 0                 0 / 0                 0 / 0                 0 / 0           ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]        Contention: Mark SeqNum Reset Contention                      0 / 0                 0 / 0                 0 / 0                 0 / 0           ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]          Critical: Allocation Stall                                639 / 658             639 / 658             639 / 658             639 / 658         ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]          Critical: Allocation Stall                              0.222 / 1.672         0.222 / 1.672         0.222 / 1.672         0.222 / 1.672       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]          Critical: JNI Critical Stall                                0 / 0                 0 / 0                 0 / 0                 0 / 0           ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]          Critical: JNI Critical Stall                            0.000 / 0.000         0.000 / 0.000         0.000 / 0.000         0.000 / 0.000       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]          Critical: Relocation Stall                                 14 / 23               14 / 23               14 / 23               14 / 23          ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]          Critical: Relocation Stall                              0.103 / 0.359         0.103 / 0.359         0.103 / 0.359         0.103 / 0.359       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]  Major Collection: Major Collection                              5.849 / 11.926        5.849 / 11.926        5.849 / 11.926        5.849 / 11.926      ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            Memory: Allocation Rate                               22017 / 22304         22017 / 22304         22017 / 22304         22017 / 22304       MB/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            Memory: Defragment                                        0 / 0                 0 / 0                 0 / 0                 0 / 0           ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            Memory: Mapped Cache Harvest                              0 / 0                 0 / 0                 0 / 0                 0 / 0           MB/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            Memory: Out Of Memory                                     0 / 0                 0 / 0                 0 / 0                 0 / 0           ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            Memory: Uncommit                                          0 / 0                 0 / 0                 0 / 0                 0 / 0           MB/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            Memory: Undo Object Allocation Failed                    13 / 23               13 / 23               13 / 23               13 / 23          ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            Memory: Undo Object Allocation Succeeded               1938 / 3111           1938 / 3111           1938 / 3111           1938 / 3111        ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            Memory: Undo Page Allocation                              0 / 1                 0 / 1                 0 / 1                 0 / 1           ops/s
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]  Minor Collection: Minor Collection                              1.138 / 2.751         1.138 / 2.751         1.138 / 2.751         1.138 / 2.751       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]    Old Generation: Old Generation                                4.541 / 10.433        4.541 / 10.433        4.541 / 10.433        4.541 / 10.433      ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Pause: Pause Mark End                                0.002 / 0.007         0.002 / 0.007         0.002 / 0.007         0.002 / 0.007       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Pause: Pause Relocate Start                          0.001 / 0.006         0.001 / 0.006         0.001 / 0.006         0.001 / 0.006       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Phase: Concurrent Mark                               1.688 / 2.291         1.688 / 2.291         1.688 / 2.291         1.688 / 2.291       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Phase: Concurrent Mark Continue                      0.000 / 0.000         0.000 / 0.000         0.000 / 0.000         0.000 / 0.000       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Phase: Concurrent Mark Free                          0.000 / 0.004         0.000 / 0.004         0.000 / 0.004         0.000 / 0.004       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Phase: Concurrent Process Non-Strong                 0.153 / 0.906         0.153 / 0.906         0.153 / 0.906         0.153 / 0.906       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Phase: Concurrent Relocate                           0.739 / 1.433         0.739 / 1.433         0.739 / 1.433         0.739 / 1.433       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Phase: Concurrent Remap Roots                        0.166 / 0.829         0.166 / 0.829         0.166 / 0.829         0.166 / 0.829       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Phase: Concurrent Reset Relocation Set               0.000 / 0.005         0.000 / 0.005         0.000 / 0.005         0.000 / 0.005       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]         Old Phase: Concurrent Select Relocation Set              0.023 / 0.067         0.023 / 0.067         0.023 / 0.067         0.023 / 0.067       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Classes Purge                      0.002 / 0.042         0.002 / 0.042         0.002 / 0.042         0.002 / 0.042       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Classes Unlink                     0.071 / 0.382         0.071 / 0.382         0.071 / 0.382         0.071 / 0.382       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Mark Follow                        1.662 / 2.255         1.662 / 2.255         1.662 / 2.255         1.662 / 2.255       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Mark Root Colored                  0.012 / 0.017         0.012 / 0.017         0.012 / 0.017         0.012 / 0.017       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Mark Root Uncolored                0.005 / 0.009         0.005 / 0.009         0.005 / 0.009         0.005 / 0.009       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Mark Roots                         0.025 / 0.060         0.025 / 0.060         0.025 / 0.060         0.025 / 0.060       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent References Enqueue                 0.000 / 0.003         0.000 / 0.003         0.000 / 0.003         0.000 / 0.003       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent References Process                 0.008 / 0.063         0.008 / 0.063         0.008 / 0.063         0.008 / 0.063       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Remap Remembered                   0.078 / 0.093         0.078 / 0.093         0.078 / 0.093         0.078 / 0.093       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Remap Roots Colored                0.012 / 0.018         0.012 / 0.018         0.012 / 0.018         0.012 / 0.018       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Remap Roots Uncolored              0.053 / 0.711         0.053 / 0.711         0.053 / 0.711         0.053 / 0.711       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Roots ClassLoaderDataGraph         0.007 / 0.015         0.007 / 0.015         0.007 / 0.015         0.007 / 0.015       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Roots CodeCache                    0.049 / 0.709         0.049 / 0.709         0.049 / 0.709         0.049 / 0.709       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Roots JavaThreads                  0.003 / 0.012         0.003 / 0.012         0.003 / 0.012         0.003 / 0.012       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Roots OopStorageSet                0.001 / 0.005         0.001 / 0.005         0.001 / 0.005         0.001 / 0.005       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]      Old Subphase: Concurrent Weak Roots OopStorageSet           0.014 / 0.068         0.014 / 0.068         0.014 / 0.068         0.014 / 0.068       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]            System: Java Threads                                     10 / 10               10 / 10               10 / 10               10 / 10          threads
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]  Young Generation: Young Generation                              0.830 / 2.432         0.830 / 2.432         0.830 / 2.432         0.830 / 2.432       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]  Young Generation: Young Generation                              0.889 / 2.455         0.889 / 2.455         0.889 / 2.455         0.889 / 2.455       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]  Young Generation: Young Generation (Collect Roots)              0.000 / 0.000         0.000 / 0.000         0.000 / 0.000         0.000 / 0.000       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]  Young Generation: Young Generation (Promote All)                0.000 / 0.000         0.000 / 0.000         0.000 / 0.000         0.000 / 0.000       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Pause: Pause Mark End                                0.001 / 0.013         0.001 / 0.013         0.001 / 0.013         0.001 / 0.013       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Pause: Pause Mark Start                              0.001 / 0.008         0.001 / 0.008         0.001 / 0.008         0.001 / 0.008       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Pause: Pause Mark Start (Major)                      0.002 / 0.006         0.002 / 0.006         0.002 / 0.006         0.002 / 0.006       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Pause: Pause Relocate Start                          0.001 / 0.005         0.001 / 0.005         0.001 / 0.005         0.001 / 0.005       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Phase: Concurrent Mark                               0.314 / 1.152         0.314 / 1.152         0.314 / 1.152         0.314 / 1.152       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Phase: Concurrent Mark Continue                      0.029 / 0.029         0.029 / 0.029         0.029 / 0.029         0.029 / 0.029       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Phase: Concurrent Mark Free                          0.000 / 0.004         0.000 / 0.004         0.000 / 0.004         0.000 / 0.004       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Phase: Concurrent Relocate                           0.331 / 1.156         0.331 / 1.156         0.331 / 1.156         0.331 / 1.156       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Phase: Concurrent Reset Relocation Set               0.001 / 0.005         0.001 / 0.005         0.001 / 0.005         0.001 / 0.005       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]       Young Phase: Concurrent Select Relocation Set              0.046 / 0.288         0.046 / 0.288         0.046 / 0.288         0.046 / 0.288       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]    Young Subphase: Concurrent Mark Follow                        0.246 / 1.068         0.246 / 1.068         0.246 / 1.068         0.246 / 1.068       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]    Young Subphase: Concurrent Mark Root Colored                  0.024 / 0.414         0.024 / 0.414         0.024 / 0.414         0.024 / 0.414       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]    Young Subphase: Concurrent Mark Root Uncolored                0.039 / 0.742         0.039 / 0.742         0.039 / 0.742         0.039 / 0.742       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]    Young Subphase: Concurrent Mark Roots                         0.068 / 0.831         0.068 / 0.831         0.068 / 0.831         0.068 / 0.831       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]    Young Subphase: Concurrent Relocate Remset FP                 0.018 / 0.088         0.018 / 0.088         0.018 / 0.088         0.018 / 0.088       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]    Young Subphase: Concurrent Roots ClassLoaderDataGraph         0.007 / 0.059         0.007 / 0.059         0.007 / 0.059         0.007 / 0.059       ms
+[2026-12-26T03:59:24.821+0200][5.021s][info][gc,stats    ]    Young Subphase: Concurrent Roots CodeCache                    0.033 / 0.737         0.033 / 0.737         0.033 / 0.737         0.033 / 0.737       ms
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,stats    ]    Young Subphase: Concurrent Roots JavaThreads                  0.003 / 0.116         0.003 / 0.116         0.003 / 0.116         0.003 / 0.116       ms
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,stats    ]    Young Subphase: Concurrent Roots OopStorageSet                0.001 / 0.364         0.001 / 0.364         0.001 / 0.364         0.001 / 0.364       ms
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,stats    ]    Young Subphase: Concurrent Weak Roots OopStorageSet           0.016 / 0.397         0.016 / 0.397         0.016 / 0.397         0.016 / 0.397       ms
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,stats    ] =========================================================================================================================================================
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,exit     ] Heap
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,exit     ]  ZHeap           used 4M, capacity 128M, max capacity 128M
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,exit     ]   Cache          124M (1)
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,exit     ]    size classes  64M (1)
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,exit     ]  Metaspace       used 150K, committed 384K, reserved 1114112K
+[2026-12-26T03:59:24.821+0200][5.022s][info][gc,exit     ]   class space    used 4K, committed 128K, reserved 1048576K

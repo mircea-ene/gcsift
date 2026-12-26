@@ -19,7 +19,10 @@ pub struct Line<'a> {
     pub level: Option<&'a str>,
     pub tags: Option<&'a str>,
     pub gc_id: Option<u64>,
-    /// Text after the decorators and `GC(n)`, trimmed.
+    /// `y`, `Y` or `O` for a minor collection and the young and old part of a major one. ZGC with
+    /// two generations logs it behind the GC id.
+    pub generation: Option<char>,
+    /// Text after the decorators, `GC(n)` and the generation, trimmed.
     pub msg: &'a str,
 }
 
@@ -119,9 +122,19 @@ fn split_decorators(raw: &str) -> (Line<'_>, usize) {
         && let Some(id) = parse_digits(&rest[..end])
     {
         line.gc_id = Some(id);
-        line.msg = msg.trim_start();
+        (line.generation, line.msg) = split_generation(msg.trim_start());
     }
     (line, len)
+}
+
+/// Takes the `y: ` off `y: Pause Mark Start`. The line may be cut behind any of it.
+pub(crate) fn split_generation(msg: &str) -> (Option<char>, &str) {
+    let generation = msg.chars().next().filter(|c| matches!(c, 'y' | 'Y' | 'O'));
+    match (generation, msg.get(1..)) {
+        (Some(_), Some("" | ":")) => (generation, ""),
+        (Some(_), Some(rest)) if rest.starts_with(": ") => (generation, rest[2..].trim_start()),
+        _ => (None, msg),
+    }
 }
 
 /// Reads the decorators that `raw` starts with. Returns their length and number too.
@@ -132,6 +145,7 @@ fn decorators(raw: &str) -> (Line<'_>, usize, usize) {
         level: None,
         tags: None,
         gc_id: None,
+        generation: None,
         msg: "",
     };
     let mut uptime_rank = 0;
@@ -326,6 +340,22 @@ mod tests {
             l.msg,
             "Pause Young (Normal) (G1 Evacuation Pause) 23M->3M(128M) 0.975ms"
         );
+    }
+
+    #[test]
+    fn generations_of_zgc() {
+        for (raw, generation, msg) in [
+            ("GC(1) y: Pause Mark End", Some('y'), "Pause Mark End"),
+            ("GC(1) Y:      Used:   1M", Some('Y'), "Used:   1M"),
+            ("GC(1) O:", Some('O'), ""),
+            ("GC(1) O", Some('O'), ""),
+            ("GC(1) Old: 1M", None, "Old: 1M"),
+            ("GC(1) x: 1M", None, "x: 1M"),
+            ("y: 1M", None, "y: 1M"),
+        ] {
+            let l = parse_line(raw);
+            assert_eq!((l.generation, l.msg), (generation, msg), "{raw}");
+        }
     }
 
     #[test]

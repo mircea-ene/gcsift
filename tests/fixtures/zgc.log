@@ -1,0 +1,914 @@
+[2026-12-26T03:57:02.093+0200][0.004s][info][gc,init] Initializing The Z Garbage Collector
+[2026-12-26T03:57:02.093+0200][0.004s][info][gc,init] Version: 17.0.7+7 (release)
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] NUMA Support: Disabled
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] CPUs: 12 total, 12 available
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Memory: 98304M
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Large Page Support: Disabled
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] GC Workers: 1 (dynamic)
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Address Space Type: Contiguous/Unrestricted/Complete
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Address Space Size: 2048M x 3 = 6144M
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Min Capacity: 8M
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Initial Capacity: 128M
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Max Capacity: 128M
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Medium Page Size: 4M
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Pre-touch: Disabled
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Uncommit: Enabled
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Uncommit Delay: 300s
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc,init] Runtime Workers: 1
+[2026-12-26T03:57:02.093+0200][0.005s][info][gc     ] Using The Z Garbage Collector
+[2026-12-26T03:57:02.094+0200][0.005s][info][gc,metaspace] CDS archive(s) not mapped
+[2026-12-26T03:57:02.094+0200][0.005s][info][gc,metaspace] Compressed class space mapped at: 0x0000007800000000-0x0000007840000000, reserved size: 1073741824
+[2026-12-26T03:57:02.094+0200][0.005s][info][gc,metaspace] Narrow klass base: 0x0000007800000000, Narrow klass shift: 0, Narrow klass range: 0x40000000
+[2026-12-26T03:57:02.129+0200][0.041s][info][gc,start    ] GC(0) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.129+0200][0.041s][info][gc,ref      ] GC(0) Clearing All SoftReferences
+[2026-12-26T03:57:02.129+0200][0.041s][info][gc,task     ] GC(0) Using 1 workers
+[2026-12-26T03:57:02.129+0200][0.041s][info][gc,phases   ] GC(0) Pause Mark Start 0.004ms
+[2026-12-26T03:57:02.129+0200][0.041s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 30896500 ns, Reaching safepoint: 21292 ns, At safepoint: 18833 ns, Total: 40125 ns
+[2026-12-26T03:57:02.132+0200][0.044s][info][gc,phases   ] GC(0) Concurrent Mark 2.962ms
+[2026-12-26T03:57:02.132+0200][0.044s][info][gc,phases   ] GC(0) Pause Mark End 0.002ms
+[2026-12-26T03:57:02.132+0200][0.044s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 3005000 ns, Reaching safepoint: 5167 ns, At safepoint: 16167 ns, Total: 21334 ns
+[2026-12-26T03:57:02.132+0200][0.044s][info][gc,phases   ] GC(0) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.133+0200][0.044s][info][gc,phases   ] GC(0) Concurrent Process Non-Strong References 0.092ms
+[2026-12-26T03:57:02.133+0200][0.044s][info][gc,phases   ] GC(0) Concurrent Reset Relocation Set 0.000ms
+[2026-12-26T03:57:02.133+0200][0.044s][info][safepoint   ] Safepoint "CleanClassLoaderDataMetaspaces", Time since last: 127083 ns, Reaching safepoint: 26750 ns, At safepoint: 17125 ns, Total: 43875 ns
+[2026-12-26T03:57:02.135+0200][0.047s][info][gc,phases   ] GC(0) Concurrent Select Relocation Set 2.750ms
+[2026-12-26T03:57:02.135+0200][0.047s][info][gc,phases   ] GC(0) Pause Relocate Start 0.002ms
+[2026-12-26T03:57:02.135+0200][0.047s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 2744000 ns, Reaching safepoint: 4250 ns, At safepoint: 13667 ns, Total: 17917 ns
+[2026-12-26T03:57:02.135+0200][0.047s][info][gc          ] Allocation Stall (main) 6.233ms
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,phases   ] GC(0) Concurrent Relocate 1.839ms
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,load     ] GC(0) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,mmu      ] GC(0) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/100.0%, 50ms/100.0%, 100ms/100.0%
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,marking  ] GC(0) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,marking  ] GC(0) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,nmethod  ] GC(0) NMethods: 72 registered, 0 unregistered
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,metaspace] GC(0) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,ref      ] GC(0) Soft: 2 encountered, 2 discovered, 2 enqueued
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,ref      ] GC(0) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,ref      ] GC(0) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,ref      ] GC(0) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,reloc    ] GC(0) Small Pages: 64 / 128M, Empty: 0M, Relocated: 15M, In-Place: 1
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,reloc    ] GC(0) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,reloc    ] GC(0) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,reloc    ] GC(0) Forwarding Usage: 0M
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0)      Free:        0M (0%)            0M (0%)            0M (0%)           82M (64%)          82M (64%)           0M (0%)     
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0)      Used:      128M (100%)        128M (100%)        128M (100%)         46M (36%)         128M (100%)         46M (36%)    
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0)      Live:         -                16M (13%)          16M (13%)          16M (13%)            -                  -          
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0) Allocated:         -                 0M (0%)            0M (0%)           27M (22%)            -                  -          
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0)   Garbage:         -               111M (87%)         111M (87%)           1M (1%)             -                  -          
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc,heap     ] GC(0) Reclaimed:         -                  -                 0M (0%)          109M (86%)            -                  -          
+[2026-12-26T03:57:02.137+0200][0.049s][info][gc          ] GC(0) Garbage Collection (Allocation Stall) 128M(100%)->46M(36%)
+[2026-12-26T03:57:02.142+0200][0.053s][info][gc,start    ] GC(1) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.142+0200][0.054s][info][gc,ref      ] GC(1) Clearing All SoftReferences
+[2026-12-26T03:57:02.142+0200][0.054s][info][gc,task     ] GC(1) Using 1 workers
+[2026-12-26T03:57:02.142+0200][0.054s][info][gc,phases   ] GC(1) Pause Mark Start 0.002ms
+[2026-12-26T03:57:02.142+0200][0.054s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 6804041 ns, Reaching safepoint: 6750 ns, At safepoint: 15042 ns, Total: 21792 ns
+[2026-12-26T03:57:02.145+0200][0.057s][info][gc,phases   ] GC(1) Concurrent Mark 3.204ms
+[2026-12-26T03:57:02.145+0200][0.057s][info][gc,phases   ] GC(1) Pause Mark End 0.002ms
+[2026-12-26T03:57:02.145+0200][0.057s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 3234208 ns, Reaching safepoint: 3917 ns, At safepoint: 11875 ns, Total: 15792 ns
+[2026-12-26T03:57:02.145+0200][0.057s][info][gc,phases   ] GC(1) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.146+0200][0.057s][info][gc,phases   ] GC(1) Concurrent Process Non-Strong References 0.092ms
+[2026-12-26T03:57:02.146+0200][0.057s][info][gc,phases   ] GC(1) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:02.147+0200][0.058s][info][gc,phases   ] GC(1) Concurrent Select Relocation Set 1.230ms
+[2026-12-26T03:57:02.147+0200][0.058s][info][gc,phases   ] GC(1) Pause Relocate Start 0.002ms
+[2026-12-26T03:57:02.147+0200][0.058s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1392917 ns, Reaching safepoint: 4208 ns, At safepoint: 11708 ns, Total: 15916 ns
+[2026-12-26T03:57:02.148+0200][0.060s][info][gc          ] Relocation Stall (main) 1.479ms
+[2026-12-26T03:57:02.148+0200][0.060s][info][gc          ] Allocation Stall (main) 6.366ms
+[2026-12-26T03:57:02.148+0200][0.060s][info][gc,phases   ] GC(1) Concurrent Relocate 1.613ms
+[2026-12-26T03:57:02.148+0200][0.060s][info][gc,load     ] GC(1) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,mmu      ] GC(1) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/100.0%, 100ms/100.0%
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,marking  ] GC(1) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,marking  ] GC(1) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,nmethod  ] GC(1) NMethods: 74 registered, 0 unregistered
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,metaspace] GC(1) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,ref      ] GC(1) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,ref      ] GC(1) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,ref      ] GC(1) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,ref      ] GC(1) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,reloc    ] GC(1) Small Pages: 64 / 128M, Empty: 0M, Relocated: 15M, In-Place: 1
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,reloc    ] GC(1) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,reloc    ] GC(1) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,reloc    ] GC(1) Forwarding Usage: 0M
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1)      Free:        0M (0%)            0M (0%)            0M (0%)           96M (75%)          96M (75%)           0M (0%)     
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1)      Used:      128M (100%)        128M (100%)        128M (100%)         32M (25%)         128M (100%)         32M (25%)    
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1)      Live:         -                29M (23%)          29M (23%)          29M (23%)            -                  -          
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1) Allocated:         -                 0M (0%)            0M (0%)            2M (2%)             -                  -          
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1)   Garbage:         -                98M (77%)          98M (77%)           0M (0%)             -                  -          
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc,heap     ] GC(1) Reclaimed:         -                  -                 0M (0%)           98M (77%)            -                  -          
+[2026-12-26T03:57:02.149+0200][0.060s][info][gc          ] GC(1) Garbage Collection (Allocation Stall) 128M(100%)->32M(25%)
+[2026-12-26T03:57:02.154+0200][0.065s][info][gc,start    ] GC(2) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.154+0200][0.065s][info][gc,ref      ] GC(2) Clearing All SoftReferences
+[2026-12-26T03:57:02.154+0200][0.065s][info][gc,task     ] GC(2) Using 1 workers
+[2026-12-26T03:57:02.154+0200][0.065s][info][gc,phases   ] GC(2) Pause Mark Start 0.002ms
+[2026-12-26T03:57:02.154+0200][0.065s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 6914042 ns, Reaching safepoint: 5292 ns, At safepoint: 12916 ns, Total: 18208 ns
+[2026-12-26T03:57:02.156+0200][0.068s][info][gc,phases   ] GC(2) Concurrent Mark 2.712ms
+[2026-12-26T03:57:02.157+0200][0.068s][info][gc,phases   ] GC(2) Pause Mark End 0.002ms
+[2026-12-26T03:57:02.157+0200][0.068s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 2741292 ns, Reaching safepoint: 7792 ns, At safepoint: 15416 ns, Total: 23208 ns
+[2026-12-26T03:57:02.157+0200][0.068s][info][gc,phases   ] GC(2) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.157+0200][0.068s][info][gc,phases   ] GC(2) Concurrent Process Non-Strong References 0.100ms
+[2026-12-26T03:57:02.157+0200][0.068s][info][gc,phases   ] GC(2) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:02.158+0200][0.069s][info][gc,phases   ] GC(2) Concurrent Select Relocation Set 1.246ms
+[2026-12-26T03:57:02.158+0200][0.069s][info][gc,phases   ] GC(2) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:02.158+0200][0.069s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1406709 ns, Reaching safepoint: 4083 ns, At safepoint: 11917 ns, Total: 16000 ns
+[2026-12-26T03:57:02.158+0200][0.070s][info][gc          ] Allocation Stall (main) 4.416ms
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,phases   ] GC(2) Concurrent Relocate 1.269ms
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,load     ] GC(2) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,mmu      ] GC(2) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/100.0%, 100ms/100.0%
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,marking  ] GC(2) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,marking  ] GC(2) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,nmethod  ] GC(2) NMethods: 77 registered, 0 unregistered
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,metaspace] GC(2) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,ref      ] GC(2) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,ref      ] GC(2) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,ref      ] GC(2) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,ref      ] GC(2) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,reloc    ] GC(2) Small Pages: 64 / 128M, Empty: 0M, Relocated: 12M, In-Place: 1
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,reloc    ] GC(2) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,reloc    ] GC(2) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,reloc    ] GC(2) Forwarding Usage: 0M
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2)      Free:        0M (0%)            0M (0%)            0M (0%)           58M (45%)          58M (45%)           0M (0%)     
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2)      Used:      128M (100%)        128M (100%)        128M (100%)         70M (55%)         128M (100%)         70M (55%)    
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2)      Live:         -                41M (32%)          41M (32%)          41M (32%)            -                  -          
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2) Allocated:         -                 0M (0%)            0M (0%)           27M (22%)            -                  -          
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2)   Garbage:         -                86M (68%)          86M (68%)           0M (0%)             -                  -          
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc,heap     ] GC(2) Reclaimed:         -                  -                 0M (0%)           85M (67%)            -                  -          
+[2026-12-26T03:57:02.159+0200][0.071s][info][gc          ] GC(2) Garbage Collection (Allocation Stall) 128M(100%)->70M(55%)
+[2026-12-26T03:57:02.162+0200][0.073s][info][gc,start    ] GC(3) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.162+0200][0.073s][info][gc,ref      ] GC(3) Clearing All SoftReferences
+[2026-12-26T03:57:02.162+0200][0.073s][info][gc,task     ] GC(3) Using 1 workers
+[2026-12-26T03:57:02.162+0200][0.073s][info][gc,phases   ] GC(3) Pause Mark Start 0.002ms
+[2026-12-26T03:57:02.162+0200][0.073s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3805666 ns, Reaching safepoint: 8209 ns, At safepoint: 10750 ns, Total: 18959 ns
+[2026-12-26T03:57:02.164+0200][0.076s][info][gc,phases   ] GC(3) Concurrent Mark 2.343ms
+[2026-12-26T03:57:02.164+0200][0.076s][info][gc,phases   ] GC(3) Pause Mark End 0.002ms
+[2026-12-26T03:57:02.164+0200][0.076s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 2378916 ns, Reaching safepoint: 9792 ns, At safepoint: 16208 ns, Total: 26000 ns
+[2026-12-26T03:57:02.164+0200][0.076s][info][gc,phases   ] GC(3) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.164+0200][0.076s][info][gc,phases   ] GC(3) Concurrent Process Non-Strong References 0.092ms
+[2026-12-26T03:57:02.164+0200][0.076s][info][gc,phases   ] GC(3) Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:57:02.166+0200][0.077s][info][gc,phases   ] GC(3) Concurrent Select Relocation Set 1.189ms
+[2026-12-26T03:57:02.166+0200][0.077s][info][gc,phases   ] GC(3) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:02.166+0200][0.077s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1337084 ns, Reaching safepoint: 6416 ns, At safepoint: 11250 ns, Total: 17666 ns
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc          ] Relocation Stall (main) 1.132ms
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc          ] Allocation Stall (main) 5.078ms
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,phases   ] GC(3) Concurrent Relocate 1.339ms
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,load     ] GC(3) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,mmu      ] GC(3) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/100.0%, 100ms/100.0%
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,marking  ] GC(3) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,marking  ] GC(3) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,nmethod  ] GC(3) NMethods: 80 registered, 0 unregistered
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,metaspace] GC(3) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,ref      ] GC(3) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,ref      ] GC(3) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,ref      ] GC(3) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,ref      ] GC(3) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,reloc    ] GC(3) Small Pages: 64 / 128M, Empty: 0M, Relocated: 15M, In-Place: 1
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,reloc    ] GC(3) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,reloc    ] GC(3) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,reloc    ] GC(3) Forwarding Usage: 0M
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3)      Free:        0M (0%)            0M (0%)            0M (0%)           78M (61%)          78M (61%)           0M (0%)     
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3)      Used:      128M (100%)        128M (100%)        128M (100%)         50M (39%)         128M (100%)         50M (39%)    
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3) Allocated:         -                 0M (0%)            0M (0%)            4M (3%)             -                  -          
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3)   Garbage:         -                83M (65%)          83M (65%)           1M (1%)             -                  -          
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc,heap     ] GC(3) Reclaimed:         -                  -                 0M (0%)           82M (64%)            -                  -          
+[2026-12-26T03:57:02.167+0200][0.078s][info][gc          ] GC(3) Garbage Collection (Allocation Stall) 128M(100%)->50M(39%)
+[2026-12-26T03:57:02.170+0200][0.081s][info][gc,start    ] GC(4) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.170+0200][0.082s][info][gc,ref      ] GC(4) Clearing All SoftReferences
+[2026-12-26T03:57:02.170+0200][0.082s][info][gc,task     ] GC(4) Using 1 workers
+[2026-12-26T03:57:02.170+0200][0.082s][info][gc,phases   ] GC(4) Pause Mark Start 0.001ms
+[2026-12-26T03:57:02.170+0200][0.082s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 4597292 ns, Reaching safepoint: 7042 ns, At safepoint: 8833 ns, Total: 15875 ns
+[2026-12-26T03:57:02.172+0200][0.083s][info][gc,phases   ] GC(4) Concurrent Mark 1.740ms
+[2026-12-26T03:57:02.172+0200][0.083s][info][gc,phases   ] GC(4) Pause Mark End 0.002ms
+[2026-12-26T03:57:02.172+0200][0.083s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1776000 ns, Reaching safepoint: 7792 ns, At safepoint: 14250 ns, Total: 22042 ns
+[2026-12-26T03:57:02.172+0200][0.083s][info][gc,phases   ] GC(4) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.172+0200][0.083s][info][gc,phases   ] GC(4) Concurrent Process Non-Strong References 0.107ms
+[2026-12-26T03:57:02.172+0200][0.083s][info][gc,phases   ] GC(4) Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:57:02.173+0200][0.085s][info][gc          ] Allocation Stall (main) 3.235ms
+[2026-12-26T03:57:02.173+0200][0.085s][info][gc,phases   ] GC(4) Concurrent Select Relocation Set 1.232ms
+[2026-12-26T03:57:02.173+0200][0.085s][info][gc,phases   ] GC(4) Pause Relocate Start 0.002ms
+[2026-12-26T03:57:02.173+0200][0.085s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1416416 ns, Reaching safepoint: 24167 ns, At safepoint: 20333 ns, Total: 44500 ns
+[2026-12-26T03:57:02.174+0200][0.086s][info][gc,phases   ] GC(4) Concurrent Relocate 1.031ms
+[2026-12-26T03:57:02.174+0200][0.086s][info][gc,load     ] GC(4) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,mmu      ] GC(4) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,marking  ] GC(4) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,marking  ] GC(4) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,nmethod  ] GC(4) NMethods: 80 registered, 0 unregistered
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,metaspace] GC(4) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,ref      ] GC(4) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,ref      ] GC(4) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,ref      ] GC(4) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,ref      ] GC(4) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,reloc    ] GC(4) Small Pages: 64 / 128M, Empty: 6M, Relocated: 10M, In-Place: 0
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,reloc    ] GC(4) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,reloc    ] GC(4) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,reloc    ] GC(4) Forwarding Usage: 0M
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4)      Free:        0M (0%)            0M (0%)            4M (3%)           52M (41%)          52M (41%)           0M (0%)     
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4)      Used:      128M (100%)        128M (100%)        124M (97%)          76M (59%)         128M (100%)         76M (59%)    
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4) Allocated:         -                 0M (0%)            2M (2%)           26M (20%)            -                  -          
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4)   Garbage:         -                83M (65%)          77M (60%)           5M (4%)             -                  -          
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc,heap     ] GC(4) Reclaimed:         -                  -                 6M (5%)           78M (61%)            -                  -          
+[2026-12-26T03:57:02.175+0200][0.086s][info][gc          ] GC(4) Garbage Collection (Allocation Stall) 128M(100%)->76M(59%)
+[2026-12-26T03:57:02.177+0200][0.088s][info][gc,start    ] GC(5) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.177+0200][0.088s][info][gc,ref      ] GC(5) Clearing All SoftReferences
+[2026-12-26T03:57:02.177+0200][0.088s][info][gc,task     ] GC(5) Using 1 workers
+[2026-12-26T03:57:02.177+0200][0.088s][info][gc,phases   ] GC(5) Pause Mark Start 0.002ms
+[2026-12-26T03:57:02.177+0200][0.088s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3313042 ns, Reaching safepoint: 4083 ns, At safepoint: 10375 ns, Total: 14458 ns
+[2026-12-26T03:57:02.178+0200][0.090s][info][gc,phases   ] GC(5) Concurrent Mark 1.519ms
+[2026-12-26T03:57:02.178+0200][0.090s][info][gc,phases   ] GC(5) Pause Mark End 0.002ms
+[2026-12-26T03:57:02.178+0200][0.090s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1544125 ns, Reaching safepoint: 3750 ns, At safepoint: 10542 ns, Total: 14292 ns
+[2026-12-26T03:57:02.178+0200][0.090s][info][gc,phases   ] GC(5) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.178+0200][0.090s][info][gc,phases   ] GC(5) Concurrent Process Non-Strong References 0.080ms
+[2026-12-26T03:57:02.178+0200][0.090s][info][gc,phases   ] GC(5) Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:57:02.180+0200][0.091s][info][gc          ] Allocation Stall (main) 2.925ms
+[2026-12-26T03:57:02.180+0200][0.091s][info][gc,phases   ] GC(5) Concurrent Select Relocation Set 1.232ms
+[2026-12-26T03:57:02.180+0200][0.091s][info][gc,phases   ] GC(5) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:02.180+0200][0.091s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1409792 ns, Reaching safepoint: 29291 ns, At safepoint: 25042 ns, Total: 54333 ns
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,phases   ] GC(5) Concurrent Relocate 1.111ms
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,load     ] GC(5) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,mmu      ] GC(5) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,marking  ] GC(5) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,marking  ] GC(5) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,nmethod  ] GC(5) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,metaspace] GC(5) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,ref      ] GC(5) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,ref      ] GC(5) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,ref      ] GC(5) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,ref      ] GC(5) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,reloc    ] GC(5) Small Pages: 64 / 128M, Empty: 4M, Relocated: 12M, In-Place: 1
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,reloc    ] GC(5) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,reloc    ] GC(5) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,reloc    ] GC(5) Forwarding Usage: 0M
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5)      Free:        0M (0%)            0M (0%)            0M (0%)           56M (44%)          58M (45%)           0M (0%)     
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5)      Used:      128M (100%)        128M (100%)        128M (100%)         72M (56%)         128M (100%)         70M (55%)    
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5) Allocated:         -                 0M (0%)            4M (3%)           24M (19%)            -                  -          
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5)   Garbage:         -                83M (65%)          79M (62%)           2M (2%)             -                  -          
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc,heap     ] GC(5) Reclaimed:         -                  -                 4M (3%)           80M (63%)            -                  -          
+[2026-12-26T03:57:02.181+0200][0.092s][info][gc          ] GC(5) Garbage Collection (Allocation Stall) 128M(100%)->72M(56%)
+[2026-12-26T03:57:02.183+0200][0.095s][info][gc,start    ] GC(6) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.183+0200][0.095s][info][gc,ref      ] GC(6) Clearing All SoftReferences
+[2026-12-26T03:57:02.183+0200][0.095s][info][gc,task     ] GC(6) Using 1 workers
+[2026-12-26T03:57:02.183+0200][0.095s][info][gc,phases   ] GC(6) Pause Mark Start 0.001ms
+[2026-12-26T03:57:02.183+0200][0.095s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3601750 ns, Reaching safepoint: 8292 ns, At safepoint: 14833 ns, Total: 23125 ns
+[2026-12-26T03:57:02.185+0200][0.096s][info][gc,phases   ] GC(6) Concurrent Mark 1.309ms
+[2026-12-26T03:57:02.185+0200][0.096s][info][gc,phases   ] GC(6) Pause Mark End 0.001ms
+[2026-12-26T03:57:02.185+0200][0.096s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1343125 ns, Reaching safepoint: 3833 ns, At safepoint: 9917 ns, Total: 13750 ns
+[2026-12-26T03:57:02.185+0200][0.096s][info][gc,phases   ] GC(6) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.185+0200][0.096s][info][gc,phases   ] GC(6) Concurrent Process Non-Strong References 0.087ms
+[2026-12-26T03:57:02.185+0200][0.096s][info][gc,phases   ] GC(6) Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:57:02.186+0200][0.097s][info][gc,phases   ] GC(6) Concurrent Select Relocation Set 1.202ms
+[2026-12-26T03:57:02.186+0200][0.097s][info][gc,phases   ] GC(6) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:02.186+0200][0.097s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1347458 ns, Reaching safepoint: 5084 ns, At safepoint: 12166 ns, Total: 17250 ns
+[2026-12-26T03:57:02.187+0200][0.099s][info][gc          ] Relocation Stall (main) 1.014ms
+[2026-12-26T03:57:02.187+0200][0.099s][info][gc          ] Allocation Stall (main) 3.892ms
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,phases   ] GC(6) Concurrent Relocate 1.380ms
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,load     ] GC(6) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,mmu      ] GC(6) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,marking  ] GC(6) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,marking  ] GC(6) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,nmethod  ] GC(6) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,metaspace] GC(6) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,ref      ] GC(6) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,ref      ] GC(6) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,ref      ] GC(6) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,ref      ] GC(6) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,reloc    ] GC(6) Small Pages: 64 / 128M, Empty: 0M, Relocated: 13M, In-Place: 1
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,reloc    ] GC(6) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,reloc    ] GC(6) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,reloc    ] GC(6) Forwarding Usage: 0M
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6)      Free:        0M (0%)            0M (0%)            0M (0%)           74M (58%)          74M (58%)           0M (0%)     
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6)      Used:      128M (100%)        128M (100%)        128M (100%)         54M (42%)         128M (100%)         54M (42%)    
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6) Allocated:         -                 0M (0%)            0M (0%)            7M (6%)             -                  -          
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6)   Garbage:         -                83M (65%)          83M (65%)           1M (1%)             -                  -          
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc,heap     ] GC(6) Reclaimed:         -                  -                 0M (0%)           81M (64%)            -                  -          
+[2026-12-26T03:57:02.188+0200][0.099s][info][gc          ] GC(6) Garbage Collection (Allocation Stall) 128M(100%)->54M(42%)
+[2026-12-26T03:57:02.191+0200][0.102s][info][gc,start    ] GC(7) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.191+0200][0.102s][info][gc,ref      ] GC(7) Clearing All SoftReferences
+[2026-12-26T03:57:02.191+0200][0.102s][info][gc,task     ] GC(7) Using 1 workers
+[2026-12-26T03:57:02.191+0200][0.102s][info][gc,phases   ] GC(7) Pause Mark Start 0.001ms
+[2026-12-26T03:57:02.191+0200][0.102s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 4592125 ns, Reaching safepoint: 7250 ns, At safepoint: 8334 ns, Total: 15584 ns
+[2026-12-26T03:57:02.192+0200][0.104s][info][gc,phases   ] GC(7) Concurrent Mark 1.458ms
+[2026-12-26T03:57:02.192+0200][0.104s][info][gc,phases   ] GC(7) Pause Mark End 0.002ms
+[2026-12-26T03:57:02.192+0200][0.104s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1488208 ns, Reaching safepoint: 12583 ns, At safepoint: 11625 ns, Total: 24208 ns
+[2026-12-26T03:57:02.192+0200][0.104s][info][gc,phases   ] GC(7) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.192+0200][0.104s][info][gc,phases   ] GC(7) Concurrent Process Non-Strong References 0.100ms
+[2026-12-26T03:57:02.192+0200][0.104s][info][gc,phases   ] GC(7) Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:57:02.194+0200][0.105s][info][gc          ] Allocation Stall (main) 2.884ms
+[2026-12-26T03:57:02.194+0200][0.105s][info][gc,phases   ] GC(7) Concurrent Select Relocation Set 1.188ms
+[2026-12-26T03:57:02.194+0200][0.105s][info][gc,phases   ] GC(7) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:02.194+0200][0.105s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1359084 ns, Reaching safepoint: 41458 ns, At safepoint: 24917 ns, Total: 66375 ns
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc          ] Relocation Stall (main) 1.285ms
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,phases   ] GC(7) Concurrent Relocate 1.342ms
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,load     ] GC(7) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,mmu      ] GC(7) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,marking  ] GC(7) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,marking  ] GC(7) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,nmethod  ] GC(7) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,metaspace] GC(7) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,ref      ] GC(7) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,ref      ] GC(7) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,ref      ] GC(7) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,ref      ] GC(7) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.195+0200][0.106s][info][gc,reloc    ] GC(7) Small Pages: 64 / 128M, Empty: 2M, Relocated: 13M, In-Place: 1
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,reloc    ] GC(7) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,reloc    ] GC(7) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,reloc    ] GC(7) Forwarding Usage: 0M
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7)      Free:        0M (0%)            0M (0%)            0M (0%)           80M (62%)          80M (62%)           0M (0%)     
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7)      Used:      128M (100%)        128M (100%)        128M (100%)         48M (38%)         128M (100%)         48M (38%)    
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7) Allocated:         -                 0M (0%)            2M (2%)            1M (2%)             -                  -          
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7)   Garbage:         -                83M (65%)          81M (63%)           1M (1%)             -                  -          
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc,heap     ] GC(7) Reclaimed:         -                  -                 2M (2%)           81M (64%)            -                  -          
+[2026-12-26T03:57:02.195+0200][0.107s][info][gc          ] GC(7) Garbage Collection (Allocation Stall) 128M(100%)->48M(38%)
+[2026-12-26T03:57:02.198+0200][0.110s][info][gc,start    ] GC(8) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.198+0200][0.110s][info][gc,ref      ] GC(8) Clearing All SoftReferences
+[2026-12-26T03:57:02.198+0200][0.110s][info][gc,task     ] GC(8) Using 1 workers
+[2026-12-26T03:57:02.198+0200][0.110s][info][gc,phases   ] GC(8) Pause Mark Start 0.001ms
+[2026-12-26T03:57:02.198+0200][0.110s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 4823500 ns, Reaching safepoint: 4250 ns, At safepoint: 9416 ns, Total: 13666 ns
+[2026-12-26T03:57:02.200+0200][0.111s][info][gc,phases   ] GC(8) Concurrent Mark 1.312ms
+[2026-12-26T03:57:02.200+0200][0.111s][info][gc,phases   ] GC(8) Pause Mark End 0.001ms
+[2026-12-26T03:57:02.200+0200][0.111s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1335917 ns, Reaching safepoint: 3917 ns, At safepoint: 10000 ns, Total: 13917 ns
+[2026-12-26T03:57:02.200+0200][0.111s][info][gc,phases   ] GC(8) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.200+0200][0.111s][info][gc,phases   ] GC(8) Concurrent Process Non-Strong References 0.098ms
+[2026-12-26T03:57:02.200+0200][0.111s][info][gc,phases   ] GC(8) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:02.201+0200][0.113s][info][gc          ] Allocation Stall (main) 2.712ms
+[2026-12-26T03:57:02.201+0200][0.113s][info][gc,phases   ] GC(8) Concurrent Select Relocation Set 1.183ms
+[2026-12-26T03:57:02.201+0200][0.113s][info][gc,phases   ] GC(8) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:02.201+0200][0.113s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1344958 ns, Reaching safepoint: 30333 ns, At safepoint: 23875 ns, Total: 54208 ns
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,phases   ] GC(8) Concurrent Relocate 1.335ms
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,load     ] GC(8) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,mmu      ] GC(8) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/99.9%, 100ms/100.0%
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,marking  ] GC(8) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,marking  ] GC(8) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,nmethod  ] GC(8) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,metaspace] GC(8) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,ref      ] GC(8) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,ref      ] GC(8) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,ref      ] GC(8) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,ref      ] GC(8) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,reloc    ] GC(8) Small Pages: 64 / 128M, Empty: 4M, Relocated: 15M, In-Place: 0
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,reloc    ] GC(8) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,reloc    ] GC(8) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,reloc    ] GC(8) Forwarding Usage: 0M
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8)      Free:        0M (0%)            0M (0%)            2M (2%)           56M (44%)          56M (44%)           0M (0%)     
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8)      Used:      128M (100%)        128M (100%)        126M (98%)          72M (56%)         128M (100%)         72M (56%)    
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8) Allocated:         -                 0M (0%)            2M (2%)           25M (20%)            -                  -          
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8)   Garbage:         -                83M (65%)          79M (62%)           1M (1%)             -                  -          
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc,heap     ] GC(8) Reclaimed:         -                  -                 4M (3%)           81M (64%)            -                  -          
+[2026-12-26T03:57:02.203+0200][0.114s][info][gc          ] GC(8) Garbage Collection (Allocation Stall) 128M(100%)->72M(56%)
+[2026-12-26T03:57:02.205+0200][0.116s][info][gc,start    ] GC(9) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:02.205+0200][0.116s][info][gc,ref      ] GC(9) Clearing All SoftReferences
+[2026-12-26T03:57:02.205+0200][0.116s][info][gc,task     ] GC(9) Using 1 workers
+[2026-12-26T03:57:02.205+0200][0.116s][info][gc,phases   ] GC(9) Pause Mark Start 0.001ms
+[2026-12-26T03:57:02.205+0200][0.116s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3761209 ns, Reaching safepoint: 8125 ns, At safepoint: 11416 ns, Total: 19541 ns
+[2026-12-26T03:57:02.206+0200][0.118s][info][gc,phases   ] GC(9) Concurrent Mark 1.317ms
+[2026-12-26T03:57:02.206+0200][0.118s][info][gc,phases   ] GC(9) Pause Mark End 0.002ms
+[2026-12-26T03:57:02.206+0200][0.118s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1339792 ns, Reaching safepoint: 4708 ns, At safepoint: 10500 ns, Total: 15208 ns
+[2026-12-26T03:57:02.206+0200][0.118s][info][gc,phases   ] GC(9) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:02.206+0200][0.118s][info][gc,phases   ] GC(9) Concurrent Process Non-Strong References 0.096ms
+[2026-12-26T03:57:02.207+0200][0.118s][info][gc,phases   ] GC(9) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:02.208+0200][0.119s][info][gc,phases   ] GC(9) Concurrent Select Relocation Set 1.194ms
+[2026-12-26T03:57:02.208+0200][0.119s][info][gc,phases   ] GC(9) Pause Relocate Start 0.002ms
+[2026-12-26T03:57:02.208+0200][0.119s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1343459 ns, Reaching safepoint: 4750 ns, At safepoint: 11166 ns, Total: 15916 ns
+[2026-12-26T03:57:02.208+0200][0.119s][info][gc          ] Relocation Stall (main) 0.106ms
+[2026-12-26T03:57:02.208+0200][0.119s][info][gc          ] Allocation Stall (main) 2.982ms
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,phases   ] GC(9) Concurrent Relocate 1.295ms
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,load     ] GC(9) Load: 1.59/2.41/3.01
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,mmu      ] GC(9) MMU: 2ms/99.8%, 5ms/99.9%, 10ms/99.9%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,marking  ] GC(9) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,marking  ] GC(9) Mark Stack Usage: 32M
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,nmethod  ] GC(9) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,metaspace] GC(9) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,ref      ] GC(9) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.209+0200][0.120s][info][gc,ref      ] GC(9) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,ref      ] GC(9) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,ref      ] GC(9) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,reloc    ] GC(9) Small Pages: 64 / 128M, Empty: 0M, Relocated: 13M, In-Place: 1
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,reloc    ] GC(9) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,reloc    ] GC(9) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,reloc    ] GC(9) Forwarding Usage: 0M
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9) Min Capacity: 8M(6%)
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9) Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9)      Free:        0M (0%)            0M (0%)            0M (0%)           58M (45%)          60M (47%)           0M (0%)     
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9)      Used:      128M (100%)        128M (100%)        128M (100%)         70M (55%)         128M (100%)         68M (53%)    
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9) Allocated:         -                 0M (0%)            0M (0%)           22M (18%)            -                  -          
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9)   Garbage:         -                83M (65%)          83M (65%)           2M (2%)             -                  -          
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc,heap     ] GC(9) Reclaimed:         -                  -                 0M (0%)           80M (63%)            -                  -          
+[2026-12-26T03:57:02.209+0200][0.121s][info][gc          ] GC(9) Garbage Collection (Allocation Stall) 128M(100%)->70M(55%)
+[2026-12-26T03:57:07.053+0200][4.964s][info][gc,start    ] GC(778) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.053+0200][4.964s][info][gc,ref      ] GC(778) Clearing All SoftReferences
+[2026-12-26T03:57:07.053+0200][4.964s][info][gc,task     ] GC(778) Using 1 workers
+[2026-12-26T03:57:07.053+0200][4.964s][info][gc,phases   ] GC(778) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.053+0200][4.964s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3702959 ns, Reaching safepoint: 7958 ns, At safepoint: 10833 ns, Total: 18791 ns
+[2026-12-26T03:57:07.054+0200][4.965s][info][gc,phases   ] GC(778) Concurrent Mark 1.029ms
+[2026-12-26T03:57:07.054+0200][4.965s][info][gc,phases   ] GC(778) Pause Mark End 0.003ms
+[2026-12-26T03:57:07.054+0200][4.965s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1049209 ns, Reaching safepoint: 4708 ns, At safepoint: 11458 ns, Total: 16166 ns
+[2026-12-26T03:57:07.054+0200][4.965s][info][gc,phases   ] GC(778) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.054+0200][4.965s][info][gc,phases   ] GC(778) Concurrent Process Non-Strong References 0.107ms
+[2026-12-26T03:57:07.054+0200][4.965s][info][gc,phases   ] GC(778) Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:57:07.055+0200][4.966s][info][gc,phases   ] GC(778) Concurrent Select Relocation Set 1.191ms
+[2026-12-26T03:57:07.055+0200][4.966s][info][gc,phases   ] GC(778) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:07.055+0200][4.966s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1347292 ns, Reaching safepoint: 4417 ns, At safepoint: 11791 ns, Total: 16208 ns
+[2026-12-26T03:57:07.056+0200][4.967s][info][gc          ] Relocation Stall (main) 1.001ms
+[2026-12-26T03:57:07.056+0200][4.967s][info][gc          ] Allocation Stall (main) 3.600ms
+[2026-12-26T03:57:07.056+0200][4.968s][info][gc,phases   ] GC(778) Concurrent Relocate 1.388ms
+[2026-12-26T03:57:07.056+0200][4.968s][info][gc,load     ] GC(778) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.056+0200][4.968s][info][gc,mmu      ] GC(778) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.056+0200][4.968s][info][gc,marking  ] GC(778) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,marking  ] GC(778) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,nmethod  ] GC(778) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,metaspace] GC(778) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,ref      ] GC(778) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,ref      ] GC(778) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,ref      ] GC(778) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,ref      ] GC(778) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,reloc    ] GC(778) Small Pages: 64 / 128M, Empty: 0M, Relocated: 15M, In-Place: 1
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,reloc    ] GC(778) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,reloc    ] GC(778) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,reloc    ] GC(778) Forwarding Usage: 0M
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778)      Free:        0M (0%)            0M (0%)            0M (0%)           74M (58%)          76M (59%)           0M (0%)     
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778)      Used:      128M (100%)        128M (100%)        128M (100%)         54M (42%)         128M (100%)         52M (41%)    
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778) Allocated:         -                 0M (0%)            0M (0%)            7M (6%)             -                  -          
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778)   Garbage:         -                83M (65%)          83M (65%)           1M (1%)             -                  -          
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc,heap     ] GC(778) Reclaimed:         -                  -                 0M (0%)           81M (64%)            -                  -          
+[2026-12-26T03:57:07.057+0200][4.968s][info][gc          ] GC(778) Garbage Collection (Allocation Stall) 128M(100%)->54M(42%)
+[2026-12-26T03:57:07.060+0200][4.971s][info][gc,start    ] GC(779) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.060+0200][4.971s][info][gc,ref      ] GC(779) Clearing All SoftReferences
+[2026-12-26T03:57:07.060+0200][4.971s][info][gc,task     ] GC(779) Using 1 workers
+[2026-12-26T03:57:07.060+0200][4.971s][info][gc,phases   ] GC(779) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.060+0200][4.971s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 4542084 ns, Reaching safepoint: 8458 ns, At safepoint: 8125 ns, Total: 16583 ns
+[2026-12-26T03:57:07.061+0200][4.972s][info][gc,phases   ] GC(779) Concurrent Mark 0.986ms
+[2026-12-26T03:57:07.061+0200][4.972s][info][gc,phases   ] GC(779) Pause Mark End 0.002ms
+[2026-12-26T03:57:07.061+0200][4.972s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1022208 ns, Reaching safepoint: 8750 ns, At safepoint: 12834 ns, Total: 21584 ns
+[2026-12-26T03:57:07.061+0200][4.972s][info][gc,phases   ] GC(779) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.061+0200][4.972s][info][gc,phases   ] GC(779) Concurrent Process Non-Strong References 0.107ms
+[2026-12-26T03:57:07.061+0200][4.972s][info][gc,phases   ] GC(779) Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:57:07.062+0200][4.973s][info][gc          ] Allocation Stall (main) 2.437ms
+[2026-12-26T03:57:07.062+0200][4.973s][info][gc,phases   ] GC(779) Concurrent Select Relocation Set 1.198ms
+[2026-12-26T03:57:07.062+0200][4.973s][info][gc,phases   ] GC(779) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:07.062+0200][4.973s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1381291 ns, Reaching safepoint: 25834 ns, At safepoint: 16416 ns, Total: 42250 ns
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,phases   ] GC(779) Concurrent Relocate 1.245ms
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,load     ] GC(779) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,mmu      ] GC(779) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,marking  ] GC(779) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,marking  ] GC(779) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,nmethod  ] GC(779) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,metaspace] GC(779) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,ref      ] GC(779) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,ref      ] GC(779) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,ref      ] GC(779) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,ref      ] GC(779) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,reloc    ] GC(779) Small Pages: 64 / 128M, Empty: 4M, Relocated: 13M, In-Place: 0
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,reloc    ] GC(779) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,reloc    ] GC(779) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,reloc    ] GC(779) Forwarding Usage: 0M
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779)      Free:        0M (0%)            0M (0%)            2M (2%)           54M (42%)          56M (44%)           0M (0%)     
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779)      Used:      128M (100%)        128M (100%)        126M (98%)          74M (58%)         128M (100%)         72M (56%)    
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779) Allocated:         -                 0M (0%)            2M (2%)           26M (21%)            -                  -          
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779)   Garbage:         -                83M (65%)          79M (62%)           2M (2%)             -                  -          
+[2026-12-26T03:57:07.063+0200][4.975s][info][gc,heap     ] GC(779) Reclaimed:         -                  -                 4M (3%)           80M (63%)            -                  -          
+[2026-12-26T03:57:07.064+0200][4.975s][info][gc          ] GC(779) Garbage Collection (Allocation Stall) 128M(100%)->74M(58%)
+[2026-12-26T03:57:07.066+0200][4.977s][info][gc,start    ] GC(780) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.066+0200][4.977s][info][gc,ref      ] GC(780) Clearing All SoftReferences
+[2026-12-26T03:57:07.066+0200][4.977s][info][gc,task     ] GC(780) Using 1 workers
+[2026-12-26T03:57:07.066+0200][4.977s][info][gc,phases   ] GC(780) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.066+0200][4.977s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3616750 ns, Reaching safepoint: 4125 ns, At safepoint: 9250 ns, Total: 13375 ns
+[2026-12-26T03:57:07.067+0200][4.978s][info][gc,phases   ] GC(780) Concurrent Mark 1.048ms
+[2026-12-26T03:57:07.067+0200][4.978s][info][gc,phases   ] GC(780) Pause Mark End 0.001ms
+[2026-12-26T03:57:07.067+0200][4.978s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1068292 ns, Reaching safepoint: 3708 ns, At safepoint: 9125 ns, Total: 12833 ns
+[2026-12-26T03:57:07.067+0200][4.978s][info][gc,phases   ] GC(780) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.067+0200][4.978s][info][gc,phases   ] GC(780) Concurrent Process Non-Strong References 0.101ms
+[2026-12-26T03:57:07.067+0200][4.978s][info][gc,phases   ] GC(780) Concurrent Reset Relocation Set 0.003ms
+[2026-12-26T03:57:07.068+0200][4.979s][info][gc          ] Allocation Stall (main) 2.465ms
+[2026-12-26T03:57:07.068+0200][4.979s][info][gc,phases   ] GC(780) Concurrent Select Relocation Set 1.202ms
+[2026-12-26T03:57:07.068+0200][4.980s][info][gc,phases   ] GC(780) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:07.068+0200][4.980s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1371417 ns, Reaching safepoint: 22708 ns, At safepoint: 16417 ns, Total: 39125 ns
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,phases   ] GC(780) Concurrent Relocate 1.310ms
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,load     ] GC(780) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,mmu      ] GC(780) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,marking  ] GC(780) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,marking  ] GC(780) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,nmethod  ] GC(780) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,metaspace] GC(780) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,ref      ] GC(780) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,ref      ] GC(780) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,ref      ] GC(780) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,ref      ] GC(780) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,reloc    ] GC(780) Small Pages: 64 / 128M, Empty: 4M, Relocated: 13M, In-Place: 0
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,reloc    ] GC(780) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,reloc    ] GC(780) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,reloc    ] GC(780) Forwarding Usage: 0M
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780)      Free:        0M (0%)            0M (0%)            2M (2%)           52M (41%)          56M (44%)           0M (0%)     
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780)      Used:      128M (100%)        128M (100%)        126M (98%)          76M (59%)         128M (100%)         72M (56%)    
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780) Allocated:         -                 0M (0%)            2M (2%)           28M (22%)            -                  -          
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780)   Garbage:         -                83M (65%)          79M (62%)           2M (2%)             -                  -          
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc,heap     ] GC(780) Reclaimed:         -                  -                 4M (3%)           80M (63%)            -                  -          
+[2026-12-26T03:57:07.070+0200][4.981s][info][gc          ] GC(780) Garbage Collection (Allocation Stall) 128M(100%)->76M(59%)
+[2026-12-26T03:57:07.072+0200][4.983s][info][gc,start    ] GC(781) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.072+0200][4.983s][info][gc,ref      ] GC(781) Clearing All SoftReferences
+[2026-12-26T03:57:07.072+0200][4.983s][info][gc,task     ] GC(781) Using 1 workers
+[2026-12-26T03:57:07.072+0200][4.983s][info][gc,phases   ] GC(781) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.072+0200][4.983s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3595583 ns, Reaching safepoint: 4042 ns, At safepoint: 8917 ns, Total: 12959 ns
+[2026-12-26T03:57:07.073+0200][4.984s][info][gc,phases   ] GC(781) Concurrent Mark 1.068ms
+[2026-12-26T03:57:07.073+0200][4.984s][info][gc,phases   ] GC(781) Pause Mark End 0.001ms
+[2026-12-26T03:57:07.073+0200][4.984s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1094333 ns, Reaching safepoint: 3708 ns, At safepoint: 8959 ns, Total: 12667 ns
+[2026-12-26T03:57:07.073+0200][4.984s][info][gc,phases   ] GC(781) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.073+0200][4.984s][info][gc,phases   ] GC(781) Concurrent Process Non-Strong References 0.102ms
+[2026-12-26T03:57:07.073+0200][4.984s][info][gc,phases   ] GC(781) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:07.074+0200][4.986s][info][gc          ] Allocation Stall (main) 2.477ms
+[2026-12-26T03:57:07.074+0200][4.986s][info][gc,phases   ] GC(781) Concurrent Select Relocation Set 1.186ms
+[2026-12-26T03:57:07.074+0200][4.986s][info][gc,phases   ] GC(781) Pause Relocate Start 0.002ms
+[2026-12-26T03:57:07.074+0200][4.986s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1345750 ns, Reaching safepoint: 28083 ns, At safepoint: 26750 ns, Total: 54833 ns
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,phases   ] GC(781) Concurrent Relocate 1.280ms
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,load     ] GC(781) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,mmu      ] GC(781) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,marking  ] GC(781) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,marking  ] GC(781) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,nmethod  ] GC(781) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,metaspace] GC(781) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,ref      ] GC(781) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,ref      ] GC(781) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,ref      ] GC(781) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,ref      ] GC(781) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,reloc    ] GC(781) Small Pages: 64 / 128M, Empty: 6M, Relocated: 13M, In-Place: 0
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,reloc    ] GC(781) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,reloc    ] GC(781) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,reloc    ] GC(781) Forwarding Usage: 0M
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781)      Free:        0M (0%)            0M (0%)            4M (3%)           56M (44%)          56M (44%)           0M (0%)     
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781)      Used:      128M (100%)        128M (100%)        124M (97%)          72M (56%)         128M (100%)         72M (56%)    
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781) Allocated:         -                 0M (0%)            2M (2%)           25M (20%)            -                  -          
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781)   Garbage:         -                83M (65%)          77M (60%)           1M (1%)             -                  -          
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc,heap     ] GC(781) Reclaimed:         -                  -                 6M (5%)           81M (64%)            -                  -          
+[2026-12-26T03:57:07.076+0200][4.987s][info][gc          ] GC(781) Garbage Collection (Allocation Stall) 128M(100%)->72M(56%)
+[2026-12-26T03:57:07.078+0200][4.989s][info][gc,start    ] GC(782) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.078+0200][4.989s][info][gc,ref      ] GC(782) Clearing All SoftReferences
+[2026-12-26T03:57:07.078+0200][4.989s][info][gc,task     ] GC(782) Using 1 workers
+[2026-12-26T03:57:07.078+0200][4.989s][info][gc,phases   ] GC(782) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.078+0200][4.989s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3696375 ns, Reaching safepoint: 4917 ns, At safepoint: 9041 ns, Total: 13958 ns
+[2026-12-26T03:57:07.079+0200][4.990s][info][gc,phases   ] GC(782) Concurrent Mark 1.021ms
+[2026-12-26T03:57:07.079+0200][4.990s][info][gc,phases   ] GC(782) Pause Mark End 0.002ms
+[2026-12-26T03:57:07.079+0200][4.990s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1042000 ns, Reaching safepoint: 4459 ns, At safepoint: 10708 ns, Total: 15167 ns
+[2026-12-26T03:57:07.079+0200][4.990s][info][gc,phases   ] GC(782) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.079+0200][4.991s][info][gc,phases   ] GC(782) Concurrent Process Non-Strong References 0.098ms
+[2026-12-26T03:57:07.079+0200][4.991s][info][gc,phases   ] GC(782) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:07.080+0200][4.992s][info][gc          ] Allocation Stall (main) 2.472ms
+[2026-12-26T03:57:07.080+0200][4.992s][info][gc,phases   ] GC(782) Concurrent Select Relocation Set 1.249ms
+[2026-12-26T03:57:07.081+0200][4.992s][info][gc,phases   ] GC(782) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:07.081+0200][4.992s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1401750 ns, Reaching safepoint: 29708 ns, At safepoint: 27959 ns, Total: 57667 ns
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,phases   ] GC(782) Concurrent Relocate 1.363ms
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc          ] Relocation Stall (main) 1.318ms
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,load     ] GC(782) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,mmu      ] GC(782) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,marking  ] GC(782) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,marking  ] GC(782) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,nmethod  ] GC(782) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,metaspace] GC(782) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,ref      ] GC(782) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,ref      ] GC(782) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,ref      ] GC(782) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,ref      ] GC(782) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,reloc    ] GC(782) Small Pages: 64 / 128M, Empty: 2M, Relocated: 13M, In-Place: 1
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,reloc    ] GC(782) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,reloc    ] GC(782) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,reloc    ] GC(782) Forwarding Usage: 0M
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782)      Free:        0M (0%)            0M (0%)            0M (0%)           80M (62%)          80M (62%)           0M (0%)     
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782)      Used:      128M (100%)        128M (100%)        128M (100%)         48M (38%)         128M (100%)         48M (38%)    
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782) Allocated:         -                 0M (0%)            2M (2%)            1M (2%)             -                  -          
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782)   Garbage:         -                83M (65%)          81M (64%)           1M (1%)             -                  -          
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc,heap     ] GC(782) Reclaimed:         -                  -                 2M (2%)           81M (64%)            -                  -          
+[2026-12-26T03:57:07.082+0200][4.993s][info][gc          ] GC(782) Garbage Collection (Allocation Stall) 128M(100%)->48M(38%)
+[2026-12-26T03:57:07.085+0200][4.997s][info][gc,start    ] GC(783) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.085+0200][4.997s][info][gc,ref      ] GC(783) Clearing All SoftReferences
+[2026-12-26T03:57:07.085+0200][4.997s][info][gc,task     ] GC(783) Using 1 workers
+[2026-12-26T03:57:07.085+0200][4.997s][info][gc,phases   ] GC(783) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.085+0200][4.997s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 4846000 ns, Reaching safepoint: 8250 ns, At safepoint: 10791 ns, Total: 19041 ns
+[2026-12-26T03:57:07.087+0200][4.998s][info][gc,phases   ] GC(783) Concurrent Mark 1.077ms
+[2026-12-26T03:57:07.087+0200][4.998s][info][gc,phases   ] GC(783) Pause Mark End 0.001ms
+[2026-12-26T03:57:07.087+0200][4.998s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1104042 ns, Reaching safepoint: 3542 ns, At safepoint: 8500 ns, Total: 12042 ns
+[2026-12-26T03:57:07.087+0200][4.998s][info][gc,phases   ] GC(783) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.087+0200][4.998s][info][gc,phases   ] GC(783) Concurrent Process Non-Strong References 0.093ms
+[2026-12-26T03:57:07.087+0200][4.998s][info][gc,phases   ] GC(783) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:07.088+0200][4.999s][info][gc,phases   ] GC(783) Concurrent Select Relocation Set 1.188ms
+[2026-12-26T03:57:07.088+0200][4.999s][info][gc,phases   ] GC(783) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:07.088+0200][4.999s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1331125 ns, Reaching safepoint: 4666 ns, At safepoint: 14459 ns, Total: 19125 ns
+[2026-12-26T03:57:07.089+0200][5.000s][info][gc          ] Relocation Stall (main) 1.036ms
+[2026-12-26T03:57:07.089+0200][5.000s][info][gc          ] Allocation Stall (main) 3.663ms
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,phases   ] GC(783) Concurrent Relocate 1.383ms
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,load     ] GC(783) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,mmu      ] GC(783) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,marking  ] GC(783) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,marking  ] GC(783) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,nmethod  ] GC(783) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,metaspace] GC(783) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,ref      ] GC(783) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,ref      ] GC(783) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,ref      ] GC(783) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,ref      ] GC(783) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,reloc    ] GC(783) Small Pages: 64 / 128M, Empty: 0M, Relocated: 13M, In-Place: 1
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,reloc    ] GC(783) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,reloc    ] GC(783) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,reloc    ] GC(783) Forwarding Usage: 0M
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783)      Free:        0M (0%)            0M (0%)            0M (0%)           74M (58%)          76M (59%)           0M (0%)     
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783)      Used:      128M (100%)        128M (100%)        128M (100%)         54M (42%)         128M (100%)         52M (41%)    
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783) Allocated:         -                 0M (0%)            0M (0%)            7M (6%)             -                  -          
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783)   Garbage:         -                83M (65%)          83M (65%)           1M (1%)             -                  -          
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc,heap     ] GC(783) Reclaimed:         -                  -                 0M (0%)           81M (64%)            -                  -          
+[2026-12-26T03:57:07.089+0200][5.001s][info][gc          ] GC(783) Garbage Collection (Allocation Stall) 128M(100%)->54M(42%)
+[2026-12-26T03:57:07.092+0200][5.004s][info][gc,start    ] GC(784) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.092+0200][5.004s][info][gc,ref      ] GC(784) Clearing All SoftReferences
+[2026-12-26T03:57:07.092+0200][5.004s][info][gc,task     ] GC(784) Using 1 workers
+[2026-12-26T03:57:07.092+0200][5.004s][info][gc,phases   ] GC(784) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.092+0200][5.004s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 4571833 ns, Reaching safepoint: 7917 ns, At safepoint: 8416 ns, Total: 16333 ns
+[2026-12-26T03:57:07.093+0200][5.005s][info][gc,phases   ] GC(784) Concurrent Mark 0.990ms
+[2026-12-26T03:57:07.093+0200][5.005s][info][gc,phases   ] GC(784) Pause Mark End 0.002ms
+[2026-12-26T03:57:07.094+0200][5.005s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1024334 ns, Reaching safepoint: 9041 ns, At safepoint: 12542 ns, Total: 21583 ns
+[2026-12-26T03:57:07.094+0200][5.005s][info][gc,phases   ] GC(784) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.094+0200][5.005s][info][gc,phases   ] GC(784) Concurrent Process Non-Strong References 0.100ms
+[2026-12-26T03:57:07.094+0200][5.005s][info][gc,phases   ] GC(784) Concurrent Reset Relocation Set 0.001ms
+[2026-12-26T03:57:07.095+0200][5.006s][info][gc          ] Allocation Stall (main) 2.421ms
+[2026-12-26T03:57:07.095+0200][5.006s][info][gc,phases   ] GC(784) Concurrent Select Relocation Set 1.195ms
+[2026-12-26T03:57:07.095+0200][5.006s][info][gc,phases   ] GC(784) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:07.095+0200][5.006s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1358500 ns, Reaching safepoint: 24167 ns, At safepoint: 18291 ns, Total: 42458 ns
+[2026-12-26T03:57:07.096+0200][5.007s][info][gc,phases   ] GC(784) Concurrent Relocate 1.192ms
+[2026-12-26T03:57:07.096+0200][5.007s][info][gc,load     ] GC(784) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.096+0200][5.007s][info][gc,mmu      ] GC(784) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.096+0200][5.007s][info][gc,marking  ] GC(784) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.096+0200][5.007s][info][gc,marking  ] GC(784) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,nmethod  ] GC(784) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,metaspace] GC(784) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,ref      ] GC(784) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,ref      ] GC(784) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,ref      ] GC(784) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,ref      ] GC(784) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,reloc    ] GC(784) Small Pages: 64 / 128M, Empty: 6M, Relocated: 13M, In-Place: 0
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,reloc    ] GC(784) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,reloc    ] GC(784) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,reloc    ] GC(784) Forwarding Usage: 0M
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784)      Free:        0M (0%)            0M (0%)            4M (3%)           58M (45%)          58M (45%)           0M (0%)     
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784)      Used:      128M (100%)        128M (100%)        124M (97%)          70M (55%)         128M (100%)         70M (55%)    
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784) Allocated:         -                 0M (0%)            2M (2%)           24M (19%)            -                  -          
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784)   Garbage:         -                83M (65%)          77M (60%)           1M (1%)             -                  -          
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc,heap     ] GC(784) Reclaimed:         -                  -                 6M (5%)           82M (64%)            -                  -          
+[2026-12-26T03:57:07.096+0200][5.008s][info][gc          ] GC(784) Garbage Collection (Allocation Stall) 128M(100%)->70M(55%)
+[2026-12-26T03:57:07.099+0200][5.010s][info][gc,start    ] GC(785) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.099+0200][5.010s][info][gc,ref      ] GC(785) Clearing All SoftReferences
+[2026-12-26T03:57:07.099+0200][5.010s][info][gc,task     ] GC(785) Using 1 workers
+[2026-12-26T03:57:07.099+0200][5.010s][info][gc,phases   ] GC(785) Pause Mark Start 0.002ms
+[2026-12-26T03:57:07.099+0200][5.010s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3710084 ns, Reaching safepoint: 8166 ns, At safepoint: 12292 ns, Total: 20458 ns
+[2026-12-26T03:57:07.100+0200][5.011s][info][gc,phases   ] GC(785) Concurrent Mark 1.075ms
+[2026-12-26T03:57:07.100+0200][5.011s][info][gc,phases   ] GC(785) Pause Mark End 0.002ms
+[2026-12-26T03:57:07.100+0200][5.011s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1097958 ns, Reaching safepoint: 4584 ns, At safepoint: 11250 ns, Total: 15834 ns
+[2026-12-26T03:57:07.100+0200][5.011s][info][gc,phases   ] GC(785) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.100+0200][5.011s][info][gc,phases   ] GC(785) Concurrent Process Non-Strong References 0.115ms
+[2026-12-26T03:57:07.100+0200][5.011s][info][gc,phases   ] GC(785) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:07.101+0200][5.012s][info][gc          ] Allocation Stall (main) 2.488ms
+[2026-12-26T03:57:07.101+0200][5.012s][info][gc,phases   ] GC(785) Concurrent Select Relocation Set 1.179ms
+[2026-12-26T03:57:07.101+0200][5.012s][info][gc,phases   ] GC(785) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:07.101+0200][5.013s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1353250 ns, Reaching safepoint: 41833 ns, At safepoint: 17083 ns, Total: 58916 ns
+[2026-12-26T03:57:07.102+0200][5.014s][info][gc,phases   ] GC(785) Concurrent Relocate 1.279ms
+[2026-12-26T03:57:07.102+0200][5.014s][info][gc,load     ] GC(785) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.102+0200][5.014s][info][gc,mmu      ] GC(785) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.102+0200][5.014s][info][gc,marking  ] GC(785) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.102+0200][5.014s][info][gc,marking  ] GC(785) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,nmethod  ] GC(785) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,metaspace] GC(785) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,ref      ] GC(785) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,ref      ] GC(785) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,ref      ] GC(785) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,ref      ] GC(785) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,reloc    ] GC(785) Small Pages: 64 / 128M, Empty: 2M, Relocated: 13M, In-Place: 1
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,reloc    ] GC(785) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,reloc    ] GC(785) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,reloc    ] GC(785) Forwarding Usage: 0M
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785)      Free:        0M (0%)            0M (0%)            0M (0%)           54M (42%)          54M (42%)           0M (0%)     
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785)      Used:      128M (100%)        128M (100%)        128M (100%)         74M (58%)         128M (100%)         74M (58%)    
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785) Allocated:         -                 0M (0%)            2M (2%)           27M (21%)            -                  -          
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785)   Garbage:         -                83M (65%)          81M (64%)           1M (2%)             -                  -          
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc,heap     ] GC(785) Reclaimed:         -                  -                 2M (2%)           81M (64%)            -                  -          
+[2026-12-26T03:57:07.103+0200][5.014s][info][gc          ] GC(785) Garbage Collection (Allocation Stall) 128M(100%)->74M(58%)
+[2026-12-26T03:57:07.105+0200][5.016s][info][gc,start    ] GC(786) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.105+0200][5.016s][info][gc,ref      ] GC(786) Clearing All SoftReferences
+[2026-12-26T03:57:07.105+0200][5.016s][info][gc,task     ] GC(786) Using 1 workers
+[2026-12-26T03:57:07.105+0200][5.016s][info][gc,phases   ] GC(786) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.105+0200][5.016s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3665542 ns, Reaching safepoint: 4000 ns, At safepoint: 9333 ns, Total: 13333 ns
+[2026-12-26T03:57:07.106+0200][5.017s][info][gc,phases   ] GC(786) Concurrent Mark 1.060ms
+[2026-12-26T03:57:07.106+0200][5.017s][info][gc,phases   ] GC(786) Pause Mark End 0.004ms
+[2026-12-26T03:57:07.106+0200][5.017s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1080917 ns, Reaching safepoint: 4500 ns, At safepoint: 12375 ns, Total: 16875 ns
+[2026-12-26T03:57:07.106+0200][5.017s][info][gc,phases   ] GC(786) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.106+0200][5.017s][info][gc,phases   ] GC(786) Concurrent Process Non-Strong References 0.103ms
+[2026-12-26T03:57:07.106+0200][5.017s][info][gc,phases   ] GC(786) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:07.107+0200][5.019s][info][gc          ] Allocation Stall (main) 2.483ms
+[2026-12-26T03:57:07.107+0200][5.019s][info][gc,phases   ] GC(786) Concurrent Select Relocation Set 1.204ms
+[2026-12-26T03:57:07.107+0200][5.019s][info][gc,phases   ] GC(786) Pause Relocate Start 0.001ms
+[2026-12-26T03:57:07.107+0200][5.019s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1362417 ns, Reaching safepoint: 27666 ns, At safepoint: 25167 ns, Total: 52833 ns
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,phases   ] GC(786) Concurrent Relocate 1.283ms
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,load     ] GC(786) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,mmu      ] GC(786) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,marking  ] GC(786) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,marking  ] GC(786) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,nmethod  ] GC(786) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,metaspace] GC(786) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,ref      ] GC(786) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,ref      ] GC(786) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,ref      ] GC(786) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,ref      ] GC(786) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,reloc    ] GC(786) Small Pages: 64 / 128M, Empty: 2M, Relocated: 13M, In-Place: 1
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,reloc    ] GC(786) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,reloc    ] GC(786) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,reloc    ] GC(786) Forwarding Usage: 0M
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786)      Free:        0M (0%)            0M (0%)            0M (0%)           54M (42%)          56M (44%)           0M (0%)     
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786)      Used:      128M (100%)        128M (100%)        128M (100%)         74M (58%)         128M (100%)         72M (56%)    
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786) Allocated:         -                 0M (0%)            2M (2%)           28M (22%)            -                  -          
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786)   Garbage:         -                83M (65%)          81M (64%)           1M (1%)             -                  -          
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc,heap     ] GC(786) Reclaimed:         -                  -                 2M (2%)           82M (64%)            -                  -          
+[2026-12-26T03:57:07.109+0200][5.020s][info][gc          ] GC(786) Garbage Collection (Allocation Stall) 128M(100%)->74M(58%)
+[2026-12-26T03:57:07.111+0200][5.022s][info][gc,start    ] GC(787) Garbage Collection (Allocation Stall)
+[2026-12-26T03:57:07.111+0200][5.022s][info][gc,ref      ] GC(787) Clearing All SoftReferences
+[2026-12-26T03:57:07.111+0200][5.022s][info][gc,task     ] GC(787) Using 1 workers
+[2026-12-26T03:57:07.111+0200][5.022s][info][gc,phases   ] GC(787) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.111+0200][5.022s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 3683917 ns, Reaching safepoint: 4791 ns, At safepoint: 9542 ns, Total: 14333 ns
+[2026-12-26T03:57:07.112+0200][5.023s][info][gc,phases   ] GC(787) Concurrent Mark 1.069ms
+[2026-12-26T03:57:07.112+0200][5.024s][info][gc,phases   ] GC(787) Pause Mark End 0.001ms
+[2026-12-26T03:57:07.112+0200][5.024s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1095792 ns, Reaching safepoint: 4666 ns, At safepoint: 10917 ns, Total: 15583 ns
+[2026-12-26T03:57:07.112+0200][5.024s][info][gc,phases   ] GC(787) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.112+0200][5.024s][info][gc,phases   ] GC(787) Concurrent Process Non-Strong References 0.098ms
+[2026-12-26T03:57:07.112+0200][5.024s][info][gc,phases   ] GC(787) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:07.113+0200][5.025s][info][gc          ] Allocation Stall (main) 2.480ms
+[2026-12-26T03:57:07.113+0200][5.025s][info][gc,phases   ] GC(787) Concurrent Select Relocation Set 1.181ms
+[2026-12-26T03:57:07.114+0200][5.025s][info][gc,phases   ] GC(787) Pause Relocate Start 0.002ms
+[2026-12-26T03:57:07.114+0200][5.025s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1334708 ns, Reaching safepoint: 27167 ns, At safepoint: 27583 ns, Total: 54750 ns
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,phases   ] GC(787) Concurrent Relocate 1.360ms
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,load     ] GC(787) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,mmu      ] GC(787) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,marking  ] GC(787) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,marking  ] GC(787) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,nmethod  ] GC(787) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,metaspace] GC(787) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,ref      ] GC(787) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,ref      ] GC(787) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,ref      ] GC(787) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,ref      ] GC(787) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,reloc    ] GC(787) Small Pages: 64 / 128M, Empty: 2M, Relocated: 13M, In-Place: 1
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,reloc    ] GC(787) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,reloc    ] GC(787) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,reloc    ] GC(787) Forwarding Usage: 0M
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787)      Free:        0M (0%)            0M (0%)            0M (0%)           60M (47%)          60M (47%)           0M (0%)     
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787)      Used:      128M (100%)        128M (100%)        128M (100%)         68M (53%)         128M (100%)         68M (53%)    
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787) Allocated:         -                 0M (0%)            2M (2%)           20M (16%)            -                  -          
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787)   Garbage:         -                83M (65%)          81M (63%)           2M (2%)             -                  -          
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,heap     ] GC(787) Reclaimed:         -                  -                 2M (2%)           80M (63%)            -                  -          
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc          ] GC(787) Garbage Collection (Allocation Stall) 128M(100%)->68M(53%)
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,start    ] GC(788) Garbage Collection (System.gc())
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,task     ] GC(788) Using 1 workers
+[2026-12-26T03:57:07.115+0200][5.026s][info][gc,phases   ] GC(788) Pause Mark Start 0.001ms
+[2026-12-26T03:57:07.115+0200][5.026s][info][safepoint   ] Safepoint "ZMarkStart", Time since last: 1563917 ns, Reaching safepoint: 6958 ns, At safepoint: 9459 ns, Total: 16417 ns
+[2026-12-26T03:57:07.116+0200][5.027s][info][gc,phases   ] GC(788) Concurrent Mark 1.010ms
+[2026-12-26T03:57:07.116+0200][5.028s][info][gc,phases   ] GC(788) Pause Mark End 0.002ms
+[2026-12-26T03:57:07.116+0200][5.028s][info][safepoint   ] Safepoint "ZMarkEnd", Time since last: 1047750 ns, Reaching safepoint: 7541 ns, At safepoint: 10709 ns, Total: 18250 ns
+[2026-12-26T03:57:07.116+0200][5.028s][info][gc,phases   ] GC(788) Concurrent Mark Free 0.000ms
+[2026-12-26T03:57:07.116+0200][5.028s][info][gc,phases   ] GC(788) Concurrent Process Non-Strong References 0.122ms
+[2026-12-26T03:57:07.116+0200][5.028s][info][gc,phases   ] GC(788) Concurrent Reset Relocation Set 0.002ms
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,phases   ] GC(788) Concurrent Select Relocation Set 1.177ms
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,phases   ] GC(788) Pause Relocate Start 0.002ms
+[2026-12-26T03:57:07.118+0200][5.029s][info][safepoint   ] Safepoint "ZRelocateStart", Time since last: 1354416 ns, Reaching safepoint: 4792 ns, At safepoint: 11875 ns, Total: 16667 ns
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,phases   ] GC(788) Concurrent Relocate 0.361ms
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,load     ] GC(788) Load: 1.54/2.38/3.00
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,mmu      ] GC(788) MMU: 2ms/99.6%, 5ms/99.8%, 10ms/99.8%, 20ms/99.9%, 50ms/99.9%, 100ms/99.9%
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,marking  ] GC(788) Mark: 1 stripe(s), 1 proactive flush(es), 1 terminate flush(es), 0 completion(s), 0 continuation(s) 
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,marking  ] GC(788) Mark Stack Usage: 32M
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,nmethod  ] GC(788) NMethods: 83 registered, 0 unregistered
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,metaspace] GC(788) Metaspace: 3M used, 3M committed, 1088M reserved
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,ref      ] GC(788) Soft: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,ref      ] GC(788) Weak: 5 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,ref      ] GC(788) Final: 0 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,ref      ] GC(788) Phantom: 1 encountered, 0 discovered, 0 enqueued
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,reloc    ] GC(788) Small Pages: 34 / 68M, Empty: 0M, Relocated: 3M, In-Place: 0
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,reloc    ] GC(788) Medium Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,reloc    ] GC(788) Large Pages: 0 / 0M, Empty: 0M, Relocated: 0M, In-Place: 0
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,reloc    ] GC(788) Forwarding Usage: 0M
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788) Min Capacity: 8M(6%)
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788) Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788) Soft Max Capacity: 128M(100%)
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788)                Mark Start          Mark End        Relocate Start      Relocate End           High               Low         
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788)  Capacity:      128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)        128M (100%)   
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788)      Free:       60M (47%)          60M (47%)          60M (47%)          82M (64%)          82M (64%)          58M (45%)    
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788)      Used:       68M (53%)          68M (53%)          68M (53%)          46M (36%)          70M (55%)          46M (36%)    
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788)      Live:         -                44M (35%)          44M (35%)          44M (35%)            -                  -          
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788) Allocated:         -                 0M (0%)            0M (0%)            0M (0%)             -                  -          
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788)   Garbage:         -                23M (18%)          23M (18%)           1M (1%)             -                  -          
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc,heap     ] GC(788) Reclaimed:         -                  -                 0M (0%)           22M (17%)            -                  -          
+[2026-12-26T03:57:07.118+0200][5.029s][info][gc          ] GC(788) Garbage Collection (System.gc()) 68M(53%)->46M(36%)
+[2026-12-26T03:57:07.118+0200][5.030s][info][gc,heap,exit] Heap
+[2026-12-26T03:57:07.118+0200][5.030s][info][gc,heap,exit]  ZHeap           used 48M, capacity 128M, max capacity 128M
+[2026-12-26T03:57:07.118+0200][5.030s][info][gc,heap,exit]  Metaspace       used 3666K, committed 3840K, reserved 1114112K
+[2026-12-26T03:57:07.118+0200][5.030s][info][gc,heap,exit]   class space    used 295K, committed 384K, reserved 1048576K

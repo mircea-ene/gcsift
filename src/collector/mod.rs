@@ -2,8 +2,10 @@
 
 mod g1;
 mod generational;
+mod zgc;
 
 pub(crate) use generational::{are_nested, join_nested};
+pub(crate) use zgc::{is_cycle_in_order, is_stall, may_become_stall};
 
 use crate::line::{Line, parse_decimal, parse_digits};
 use crate::model::{Collector, Error, Heap, Log};
@@ -20,6 +22,7 @@ pub(crate) fn parser_for(collector: Collector) -> Result<Box<dyn CollectorParser
         Collector::Parallel | Collector::Serial => {
             Ok(Box::<generational::GenerationalParser>::default())
         }
+        Collector::Zgc => Ok(Box::<zgc::ZgcParser>::default()),
         other => Err(Error::UnsupportedCollector(other.to_string())),
     }
 }
@@ -44,7 +47,10 @@ pub(crate) fn from_banner(msg: &str) -> Option<Result<Collector, Error>> {
 /// Recognizes a collector by text no other collector logs, for files that lost their first lines
 /// and for those of another JVM.
 pub(crate) fn from_event(l: &Line) -> Option<Collector> {
-    l.gc_id?;
+    if l.gc_id.is_none() {
+        // Without a tag, an application may have printed it.
+        return (l.has_gc_tag() && is_stall(l.msg)).then_some(Collector::Zgc);
+    }
     let is_any = |starts: [&str; 2]| starts.iter().any(|start| l.msg.starts_with(start));
     if g1::is_g1_only(l.msg) {
         Some(Collector::G1)
@@ -54,6 +60,11 @@ pub(crate) fn from_event(l: &Line) -> Option<Collector> {
         Some(Collector::Parallel)
     } else if is_any(generational::SERIAL_GENERATIONS) {
         Some(Collector::Serial)
+    } else if l.generation.is_some()
+        || zgc::is_cycle(l.msg)
+        || zgc::PAUSES.iter().any(|pause| l.msg.starts_with(pause))
+    {
+        Some(Collector::Zgc)
     } else {
         None
     }
@@ -63,6 +74,40 @@ pub(crate) fn from_event(l: &Line) -> Option<Collector> {
 /// Without a collector, whether the log may be from one that can.
 pub(crate) fn nests_full_gcs(collector: Option<Collector>) -> bool {
     collector.is_none_or(|collector| collector == Collector::Serial)
+}
+
+/// Whether single threads can have to wait for the collector while the others go on.
+pub(crate) fn can_stall(collector: Collector) -> bool {
+    collector == Collector::Zgc
+}
+
+/// Whether the application allocates so much while the collector works that the heaps before and
+/// after collections do not show how much.
+pub(crate) fn hides_allocation(collector: Collector) -> bool {
+    collector == Collector::Zgc
+}
+
+/// Whether a line with these tags that is cut before its text may be about a pause.
+pub(crate) fn is_for_pauses(collector: Option<Collector>, l: &Line) -> bool {
+    if collector == Some(Collector::Zgc) {
+        l.has_tag("phases")
+    } else {
+        l.has_tag("start")
+    }
+}
+
+/// The maximum heap in KiB. ZGC logs it before its banner, and again in each cycle.
+pub(crate) fn max_heap_kb(l: &Line, is_startup: bool) -> Option<u64> {
+    let size = if let Some(size) = l.msg.strip_prefix("Heap Max Capacity: ") {
+        size
+    } else {
+        let size = l.msg.strip_prefix("Max Capacity: ")?;
+        if l.gc_id.is_none() && !(is_startup && l.has_gc_tag()) {
+            return None;
+        }
+        size.split_once('(').map_or(size, |(size, _)| size)
+    };
+    parse_kb(size)
 }
 
 /// Whether this says, before the end of a pause, that its evacuation failed.

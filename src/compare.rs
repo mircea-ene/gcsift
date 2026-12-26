@@ -1,6 +1,8 @@
 //! What changed between two logs, such as before and after a tuning change.
 
 use crate::check::why_unavailable;
+use crate::collector::can_stall;
+use crate::model::Stalls;
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down};
 
@@ -70,6 +72,21 @@ const METRICS: [Metric; 8] = [
     }),
 ];
 
+/// Only if one of the collectors can stall threads. The other has no stalls then.
+const STALL_METRICS: [Metric; 2] = [
+    other_metric("max stall", Unit::Millis, Better::Lower, |s| {
+        Some(stalls(s)?.max_ms())
+    }),
+    other_metric("stall time per minute", Unit::Millis, Better::Lower, |s| {
+        Some(stalls(s)?.total_ms() * 60.0 / measured_s(s)?)
+    }),
+];
+
+fn stalls(s: &Summary) -> Option<Stalls> {
+    let none = (!can_stall(s.collector)).then(Stalls::default);
+    s.stall_times.or(none)
+}
+
 /// Compared in place of the rate when neither log has one.
 const FULL_GC_COUNT: Metric = other_metric("full GCs", Unit::Count, Better::Lower, |s| {
     s.pauses.as_ref().map(|_| s.full_gcs as f64)
@@ -109,8 +126,11 @@ pub struct Delta {
 }
 
 pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
+    let have_stalls = can_stall(a.collector) || can_stall(b.collector);
+    let stall_metrics = STALL_METRICS.iter().filter(|_| have_stalls);
     METRICS
         .iter()
+        .chain(stall_metrics)
         .map(|metric| {
             let has_no_rate = [a, b].into_iter().all(|s| measured_s(s).is_none());
             let metric = if metric.kind.unit == Unit::PerHour && has_no_rate {

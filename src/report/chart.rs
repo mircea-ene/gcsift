@@ -427,6 +427,9 @@ impl Mark {
     }
 }
 
+/// The shortest time that log lines tell from 0, which have three decimals.
+const LEAST_MS: f64 = 0.001;
+
 /// The vertical axis of the pause lengths.
 struct Lengths {
     low: f64,
@@ -436,14 +439,12 @@ struct Lengths {
 
 impl Lengths {
     fn new(max_ms: f64, median_ms: f64, min_ms: f64) -> Self {
-        // Log lines have three decimals.
-        const LEAST: f64 = 0.001;
         /// From here on, half of the pauses would lie in the lowest twentieth of the chart.
         const NEEDS_LOG: f64 = 20.0;
         /// Leaves room for the label above the longest pause.
         const HEADROOM: f64 = 0.1;
-        if max_ms >= NEEDS_LOG * median_ms.max(LEAST) {
-            let low = 10f64.powf(min_ms.max(LEAST).log10().floor());
+        if max_ms >= NEEDS_LOG * median_ms.max(LEAST_MS) {
+            let low = 10f64.powf(min_ms.max(LEAST_MS).log10().floor());
             Self {
                 low,
                 high: max_ms * (max_ms / low).powf(HEADROOM),
@@ -477,7 +478,8 @@ impl Lengths {
             let powers = (first..).map(|power| 10f64.powi(power));
             powers.take_while(|ms| *ms <= self.high).collect()
         } else {
-            steps(self.high)
+            // Log lines have three decimals, and so have the labels.
+            steps(self.high, LEAST_MS)
         }
     }
 }
@@ -501,7 +503,10 @@ pub(super) fn pauses(log: &Log, s: &Summary, timeline: &Timeline) -> String {
     for mark in Mark::ALL {
         let of_mark = |e: &&Event| e.is_pause() && Mark::of(e.kind) == mark;
         if log.events.iter().any(|e| of_mark(&e)) {
-            let (id, label) = (mark.id(), mark.label());
+            // ZGC has no other kinds.
+            let is_only_kind = mark == Mark::Other && !s.cycles.is_empty();
+            let label = if is_only_kind { "Pause" } else { mark.label() };
+            let id = mark.id();
             let _ = write!(out, "<li><span class=\"key {id}\"></span>{label}</li>");
         }
     }
@@ -571,6 +576,10 @@ pub(super) fn pauses(log: &Log, s: &Summary, timeline: &Timeline) -> String {
     out.push_str("</svg></div>");
 
     let mut notes = timeline.explanation("pause");
+    if let Some(stalls) = s.stalls.filter(|stalls| *stalls > 0) {
+        let stalls = count_of(stalls, "stall");
+        let _ = write!(notes, " {stalls} of single threads are not in this chart.");
+    }
     if shown.len() < stats.count {
         let _ = write!(
             notes,
@@ -729,7 +738,7 @@ pub(super) fn heap(log: &Log, s: &Summary, timeline: &Timeline) -> String {
         ..1_048_576.0 => (1024.0, "MB"),
         _ => (1_048_576.0, "GB"),
     };
-    for value in steps(top / unit_kb) {
+    for value in steps(top / unit_kb, 0.0) {
         let label = format!("{} {unit}", short(value));
         draw_level(&mut out, y(value * unit_kb), &label);
     }
@@ -924,17 +933,23 @@ fn pick_collections(all: &[Collection]) -> Vec<Collection> {
 /// How many pauses are how long. The steps grow with the length, so that very short and very long
 /// pauses both have rows of their own.
 pub(super) fn lengths(log: &Log, s: &Summary) -> String {
-    const EDGES_MS: [f64; 22] = [
-        0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0, 100.0, 200.0, 500.0, 1e3,
-        2e3, 5e3, 1e4, 2e4, 5e4, 1e5,
+    const ALL_EDGES_MS: [f64; 25] = [
+        0.001, 0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2, 0.5, 1.0, 2.0, 5.0, 10.0, 20.0, 50.0,
+        100.0, 200.0, 500.0, 1e3, 2e3, 5e3, 1e4, 2e4, 5e4, 1e5,
     ];
     const ROW: usize = 24;
     let title = "Pauses by length";
     let Some(stats) = &s.pauses else {
         return missing("lengths", title, NEEDS_PAUSES);
     };
-    let row_of = |ms: f64| EDGES_MS.partition_point(|edge| *edge <= ms);
-    let mut counts = [0_u64; EDGES_MS.len() + 1];
+    // Pauses of ZGC can be so short that most would be in one row.
+    let edges_ms = if stats.p50_ms < 0.01 {
+        &ALL_EDGES_MS[..]
+    } else {
+        &ALL_EDGES_MS[3..]
+    };
+    let row_of = |ms: f64| edges_ms.partition_point(|edge| *edge <= ms);
+    let mut counts = vec![0_u64; edges_ms.len() + 1];
     for e in log.events.iter().filter(|e| e.is_pause()) {
         counts[row_of(e.duration_ms)] += 1;
     }
@@ -952,8 +967,8 @@ pub(super) fn lengths(log: &Log, s: &Summary) -> String {
     let height = rows.clone().count() * ROW;
     begin_svg(&mut out, "lengths", title, &description, height as f64);
     for (n, row) in rows.enumerate() {
-        let label = match (row.checked_sub(1).map(|i| EDGES_MS[i]), EDGES_MS.get(row)) {
-            (None, _) => format!("under {}", short_millis(EDGES_MS[0])),
+        let label = match (row.checked_sub(1).map(|i| edges_ms[i]), edges_ms.get(row)) {
+            (None, _) => format!("under {}", short_millis(edges_ms[0])),
             (Some(from), None) => format!("{} or more", short_millis(from)),
             (Some(from), Some(&to)) if (from < 1e3) == (to < 1e3) => {
                 let unit = if from < 1e3 { 1.0 } else { 1e3 };
@@ -979,7 +994,7 @@ pub(super) fn lengths(log: &Log, s: &Summary) -> String {
                  <svg class=\"bar\" y=\"{}\" width=\"100%\" height=\"16\">\
                  <rect x=\"-4\" height=\"16\" rx=\"4\" \
                  style=\"width:calc(max({width:.2}%,2px) + 4px)\"/></svg></g>",
-                count_pauses(count),
+                count_of(count, "pause"),
                 top + 4
             );
         }
@@ -1000,8 +1015,9 @@ pub(super) fn lengths(log: &Log, s: &Summary) -> String {
     out
 }
 
-fn count_pauses(n: u64) -> String {
-    format!("{} pause{}", grouped(n), if n == 1 { "" } else { "s" })
+/// `1 pause`, `1,234 pauses`
+fn count_of(n: u64, noun: &str) -> String {
+    format!("{} {noun}{}", grouped(n), if n == 1 { "" } else { "s" })
 }
 
 fn begin(id: &str, title: &str, shows: &str) -> String {
@@ -1047,9 +1063,9 @@ fn percent(at: f64) -> String {
     format!("{:.2}%", at * 100.0)
 }
 
-/// Round values from 0 up to `high`, about five.
-fn steps(high: f64) -> Vec<f64> {
-    let step = round_step(high / 5.0);
+/// Round values from 0 up to `high`, about five, and at least `least` apart.
+fn steps(high: f64, least: f64) -> Vec<f64> {
+    let step = round_step((high / 5.0).max(least));
     (0..)
         .map(|n| f64::from(n) * step)
         .take_while(|v| *v <= high)

@@ -4,12 +4,13 @@ use std::collections::HashMap;
 
 use serde::{Serialize, Serializer};
 
-use crate::model::{Clock, Collector, Event, Kind, Log, Unfinished};
+use crate::collector;
+use crate::model::{Clock, Collector, Event, Kind, Log, Stalls, Unfinished};
 
 const LONGEST: usize = 5;
 
 /// What `by_cause` calls pauses that log no cause, such as Remark and Cleanup.
-const NO_CAUSE: &str = "(no cause)";
+pub(crate) const NO_CAUSE: &str = "(no cause)";
 
 /// Durations of a set of pauses, in milliseconds. Percentiles use nearest rank.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -58,7 +59,20 @@ pub struct Summary {
     pub alloc_mb_per_s: Option<f64>,
     pub safepoint_total_ms: Option<f64>,
     pub max_time_to_safepoint_ms: Option<f64>,
-    pub stalls: u64,
+    /// How often single threads had to wait. Not in the pauses or the throughput. `None` if the log
+    /// would not show it, and 0 for collectors that cannot stall threads.
+    pub stalls: Option<u64>,
+    /// `None` also for collectors that cannot stall threads.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stall_times: Option<Stalls>,
+    /// Collections that ran beside the application, by cause, most frequent first.
+    #[serde(skip)]
+    pub cycles: Vec<(String, usize)>,
+    #[serde(skip)]
+    pub unread_stalls: u64,
+    /// Allocations that failed with an `OutOfMemoryError`, as far as the log has them.
+    #[serde(skip)]
+    pub out_of_memory: u64,
     pub unrecognized: u64,
     #[serde(skip)]
     pub unread_pauses: u64,
@@ -80,7 +94,7 @@ impl Summary {
         }
     }
 
-    /// Why pauses are missing from the numbers, if some are known to be.
+    /// Why pauses or stalls are missing from the numbers, if some are known to be.
     pub fn missing_pauses(&self) -> Option<String> {
         if let Some(last) = self.unfinished.last() {
             Some(if last.at_end {
@@ -90,6 +104,8 @@ impl Summary {
             })
         } else if self.unread_pauses > 0 {
             Some("the log has a pause that could not be read".into())
+        } else if self.unread_stalls > 0 {
+            Some("the log has a stall that could not be read".into())
         } else {
             self.cut_off.then(|| "the log is cut off".into())
         }
@@ -110,6 +126,20 @@ pub fn summarize(log: &Log) -> Summary {
     let mut causes: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut longest: Vec<&Event> = Vec::with_capacity(LONGEST + 1);
     let mut full_gcs = 0;
+    let mut cycles: HashMap<&str, usize> = HashMap::new();
+    for event in log
+        .events
+        .iter()
+        .filter(|e| !e.is_pause() && e.heap.is_some())
+    {
+        let cause = event.cause.as_deref().unwrap_or(NO_CAUSE);
+        *cycles.entry(cause).or_default() += 1;
+    }
+    let mut cycles: Vec<(String, usize)> = cycles
+        .into_iter()
+        .map(|(cause, number)| (cause.to_string(), number))
+        .collect();
+    cycles.sort_by(|(a, x), (b, y)| y.cmp(x).then_with(|| a.cmp(b)));
     for event in log.events.iter().filter(|e| e.is_pause()) {
         let cause = event.cause.as_deref().unwrap_or(NO_CAUSE);
         durations.push(event.duration_ms);
@@ -134,8 +164,14 @@ pub fn summarize(log: &Log) -> Summary {
         (100.0 * (1.0 - pauses.total_ms / 1000.0 / wall_s)).clamp(0.0, 100.0)
     });
     let alloc_mb_per_s = wall_s
-        .zip(allocated_kb(&log.events))
+        .zip(if collector::hides_allocation(log.collector) {
+            allocated_in_cycles_kb(&log.events)
+        } else {
+            allocated_kb(&log.events)
+        })
         .map(|(wall_s, kb)| kb as f64 / 1024.0 / wall_s);
+    let stalls = collector::can_stall(log.collector).then_some(log.stalls);
+    let stalls = stalls.map(|stalls| stalls.are_logged.then_some(stalls));
     let safepoints = (!log.safepoints.is_empty()).then_some(&log.safepoints);
 
     Summary {
@@ -157,7 +193,11 @@ pub fn summarize(log: &Log) -> Summary {
         safepoint_total_ms: safepoints.map(|all| all.iter().map(|s| s.total_ms).sum()),
         max_time_to_safepoint_ms: safepoints
             .map(|all| all.iter().map(|s| s.reaching_ms).fold(0.0, f64::max)),
-        stalls: log.stalls,
+        stalls: stalls.map_or(Some(0), |stalls| Some(stalls?.count())),
+        stall_times: stalls.flatten(),
+        cycles,
+        unread_stalls: log.stalls.unread,
+        out_of_memory: log.stalls.out_of_memory,
         unrecognized: log.unrecognized,
         unread_pauses: log.unread_pauses,
         unfinished: log.unfinished.clone(),
@@ -225,10 +265,36 @@ fn allocated_kb(events: &[Event]) -> Option<u64> {
     allocated
 }
 
+/// What the log says was allocated during cycles and between them. `None` if no run has two cycles
+/// that tell, or if one does not tell although it began within the log. A run whose first lines are
+/// missing can begin with the ends of such cycles.
+fn allocated_in_cycles_kb(events: &[Event]) -> Option<u64> {
+    let (mut allocated, mut has_two) = (0_u64, false);
+    for events in events.chunk_by(|a, b| a.run == b.run) {
+        let mut least_id = None;
+        for cycle in events.iter().filter(|e| !e.is_pause()) {
+            match (cycle.allocated_kb, least_id) {
+                (Some(kb), known) => {
+                    allocated = allocated.saturating_add(kb);
+                    has_two |= known.is_some();
+                    least_id = known.or(Some(cycle.gc_id)).min(Some(cycle.gc_id));
+                }
+                (None, Some(least_id)) if cycle.gc_id > least_id => return None,
+                (None, _) => {}
+            }
+        }
+        let has_cycles = events.iter().any(|e| !e.is_pause());
+        if has_cycles && least_id.is_none() {
+            return None;
+        }
+    }
+    has_two.then_some(allocated)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::{Heap, Safepoint};
+    use crate::model::{Heap, Safepoint, Stalls};
 
     fn pause(duration_ms: f64) -> Event {
         Event {
@@ -242,6 +308,7 @@ mod tests {
             heap: None,
             old_generation: None,
             evacuation_failure: None,
+            allocated_kb: None,
         }
     }
 
@@ -279,7 +346,7 @@ mod tests {
             wall_s,
             clock: None,
             events,
-            stalls: 0,
+            stalls: Stalls::default(),
             safepoints: Vec::new(),
             unrecognized: 0,
             unread_pauses: 0,
@@ -536,14 +603,13 @@ mod tests {
         let mut input = log(Some(1.0), Vec::new());
         input.jdk = Some("17.0.7".to_string());
         input.runs = 3;
-        input.stalls = 4;
         input.unrecognized = 5;
         input.warnings = vec!["cut off".to_string()];
         input.max_heap_kb = vec![Some(1024), None, None];
         let s = summarize(&input);
         assert_eq!(s.collector, Collector::G1);
         assert_eq!(s.jdk.as_deref(), Some("17.0.7"));
-        assert_eq!((s.runs, s.stalls, s.unrecognized), (Some(3), 4, 5));
+        assert_eq!((s.runs, s.stalls, s.unrecognized), (Some(3), Some(0), 5));
         assert_eq!(s.warnings, ["cut off"]);
         assert_eq!(s.max_heap_kb, [Some(1024), None, None]);
     }

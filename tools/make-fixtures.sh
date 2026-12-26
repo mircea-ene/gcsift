@@ -13,14 +13,23 @@ mkdir -p "$out"
 javac --release 17 -d "$tmp" "$root/tools/Churn.java"
 
 # Keeps about the first and last 60 KB, cut only between collections: where no pause is open and,
-# if the log has safepoint lines, right after the one that ends a stop.
+# if the log has safepoint lines, right after the one that ends a stop. Cycles of ZGC overlap and
+# log their tables at the end, so its logs are cut only where one starts while none is running.
 trim() {
     awk -v max=60000 '
         { line[NR] = $0; size[NR] = length($0) + 1; between[NR] = !is_open }
         /\[gc,start *\] GC\([0-9]+\) Pause / { is_open = 1; next }
         /\] GC\([0-9]+\) Pause .*ms$/ { is_open = 0 }
         / Safepoint "/ { has_safepoints = 1; after_stop[NR + 1] = 1 }
-        function can_cut(i) { return between[i] && (!has_safepoints || after_stop[i]) }
+        /\] GC\([0-9]+\) (Garbage|Minor|Major) Collection \(/ {
+            is_zgc = 1
+            if (/M\([0-9]+%\)->/) running--
+            else if (running++ == 0) starts_alone[NR] = 1
+        }
+        function can_cut(i) {
+            if (is_zgc) return starts_alone[i]
+            return between[i] && (!has_safepoints || after_stop[i])
+        }
         END {
             for (i = 1; i <= NR && used + size[i] <= max; i++) {
                 used += size[i]
@@ -73,3 +82,7 @@ decorators=$all fixture parallel.log java Parallel 'gc*,safepoint' 12000 0 "$sys
 decorators=$all fixture serial.log java Serial 'gc*,safepoint' 12000 0 "$system"
 decorators=$all fixture parallel_jdk25.log "$java25" Parallel 'gc*,safepoint' 12000 0 "$system"
 decorators=$all fixture serial_jdk25.log "$java25" Serial 'gc*,safepoint' 12000 0 "$system"
+# JDK 25 has only the generational ZGC, and JDK 17 only the other one.
+stall='Allocation Stall (main)'
+decorators=$all fixture zgc.log java Z 'gc*,safepoint' 9000 0 "$stall"
+decorators=$all fixture zgc_generational.log "$java25" Z 'gc*,safepoint' 13000 0 "$stall"

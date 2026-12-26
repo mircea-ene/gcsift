@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks gcsift's pause statistics against GCViewer, run as a black box.
+# Checks gcsift's pause statistics against GCViewer, run as a black box. GCViewer misreads ZGC, so
+# logs of ZGC are checked against a sum of their raw lines instead.
 #
 # Usage: GCVIEWER_CLASSES=<dir> tools/oracle.sh <log>...
 # Exits 1 if any metric differs or a log cannot be read, 2 on a usage error.
@@ -42,9 +43,6 @@ known_errors() {
         "it drops young pauses that JDK 25 marks '(Evacuation Failure: ...)', so pauseCount and the total are too low"
     known_error "$1" 'Total time for which application threads were stopped' \
         "before JDK 13 it adds every safepoint stop to the pauses"
-    if grep -qF 'Using The Z Garbage Collector' "$1"; then
-        known_error "$1" 'Pause .*ms$' "it misreads ZGC pauses"
-    fi
     local nested
     # The full GC ends first and has the next id.
     nested=$(awk 'match($0, /GC\([0-9]+\) Pause (Young|Full) .*ms$/) {
@@ -110,6 +108,31 @@ compare() {
         }' "$2"
 }
 
+# compare_zgc LOG_SUMMARY LOG
+compare_zgc() {
+    echo "  ZGC: not compared with GCViewer, which misreads ZGC pauses, but with the raw lines"
+    awk -v ours="$1" '
+        BEGIN { split(ours, o, " ") }
+        match($0, /GC\([0-9]+\) ([yYO]: )?Pause (Mark Start|Mark End|Relocate Start)( \(Major\))? [0-9.]+ms\r?$/) {
+            sub(/ms\r?$/, "")
+            count++
+            total += $NF
+            if ($NF + 0 > max) max = $NF + 0
+        }
+        function check(name, mine, value,    ok, diff) {
+            diff = mine - value
+            ok = (diff < 0 ? -diff : diff) < 0.0005
+            if (!ok) failed = 1
+            printf "  %-8s %-22s gcsift=%s raw=%s\n", ok ? "ok" : "MISMATCH", name, mine, value
+        }
+        END {
+            check("pauseCount", o[1], count + 0)
+            check("total ms", o[2], total + 0)
+            check("max ms", o[4] + 0, max + 0)
+            exit failed
+        }' "$2"
+}
+
 status=0
 for log in "$@"; do
     echo "$log"
@@ -119,6 +142,10 @@ for log in "$@"; do
             else "0 0 - - -" end'); then
         echo "  FAILED: gcsift could not read it"
         status=1
+        continue
+    fi
+    if grep -qE 'Using The Z Garbage Collector|(Garbage|Minor|Major) Collection \(' "$log"; then
+        compare_zgc "$ours" "$log" || status=1
         continue
     fi
     rm -f "$tmp/out.csv"

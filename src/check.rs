@@ -2,17 +2,21 @@
 
 use std::borrow::Cow;
 
+use crate::collector::can_stall;
 use crate::report::NEEDS_UPTIME;
 use crate::stats::Summary;
 use crate::units::{millis, percent_down};
 
 const MAX_PAUSE: &str = "max pause";
 const P99_PAUSE: &str = "P99 pause";
+const LONGEST_STALL: &str = "longest stall";
 const FULL_GCS: &str = "full GCs";
 const THROUGHPUT: &str = "throughput";
 
 const NO_GC: &str = "no GC in this log";
 const NO_PAUSES: &str = "the log has no pause data, -Xlog:gc* adds it";
+const NO_STALLS: &str = "the log does not show stalls, -Xlog:gc* adds them";
+const NO_STALL_LIMIT: &str = "none is allowed without --max-stall-ms";
 const TOO_SHORT: &str = "the log covers too little time to measure it";
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -21,6 +25,8 @@ pub struct Limits {
     pub p99_ms: Option<f64>,
     pub max_full_gcs: Option<usize>,
     pub min_throughput_pct: Option<f64>,
+    /// Without it, stalls must keep `max_pause_ms`. If that is not set either, serious ones fail.
+    pub max_stall_ms: Option<f64>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -33,7 +39,8 @@ pub struct Verdict {
     pub reason: Option<Cow<'static, str>>,
 }
 
-/// One verdict for each limit that is set. A limit fails if pauses are known to be missing.
+/// One verdict for each limit that is set, and one for stalls that no limit was set for. A limit
+/// fails if pauses or stalls are known to be missing.
 pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     // Nothing to judge is only good news if there is no sign of GC.
     let no_gc = !s.may_have_gc && s.unrecognized == 0;
@@ -60,6 +67,30 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     let at_most: fn(f64, f64) -> bool = |actual, limit| actual <= limit;
     // Exactly the limit can come out slightly lower.
     let at_least: fn(f64, f64) -> bool = |actual, limit| actual >= limit - 1e-9;
+    let longest_stall_ms = match s.stall_times {
+        None if can_stall(s.collector) => None,
+        stalls => Some(stalls.map_or(0.0, |stalls| stalls.max_ms())),
+    };
+    let stall = |limit| {
+        let mut verdict = verdict(LONGEST_STALL, limit, longest_stall_ms, at_most);
+        if longest_stall_ms.is_none() && missing.is_none() && !no_gc {
+            verdict.reason = Some(Cow::from(NO_STALLS));
+        }
+        verdict
+    };
+    // A thread that waits for 10 s is as bad as a pause of 10 s for whoever waits for the thread.
+    let stall = match (l.max_stall_ms, l.max_pause_ms) {
+        (Some(limit), _) => Some(stall(limit)),
+        (None, Some(limit)) => (longest_stall_ms != Some(0.0) && !no_gc).then(|| stall(limit)),
+        (None, None) => {
+            let is_serious = s.stall_times.is_some_and(|stalls| stalls.are_serious());
+            is_serious.then(|| Verdict {
+                pass: false,
+                reason: Some(Cow::from(NO_STALL_LIMIT)),
+                ..stall(0.0)
+            })
+        }
+    };
     let pauses = s.pauses.as_ref();
     let full_gcs = pauses.map(|_| s.full_gcs as f64);
     [
@@ -67,6 +98,7 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
             .map(|limit| verdict(MAX_PAUSE, limit, pauses.map(|p| p.max_ms), at_most)),
         l.p99_ms
             .map(|limit| verdict(P99_PAUSE, limit, pauses.map(|p| p.p99_ms), at_most)),
+        stall,
         l.max_full_gcs
             .map(|limit| verdict(FULL_GCS, limit as f64, full_gcs, at_most)),
         l.min_throughput_pct
@@ -149,6 +181,7 @@ mod tests {
         p99_ms: Some(10.0),
         max_full_gcs: Some(1),
         min_throughput_pct: Some(99.0),
+        max_stall_ms: None,
     };
 
     fn verdicts(lines: &str, limits: &Limits) -> Vec<Verdict> {

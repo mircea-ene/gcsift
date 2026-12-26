@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use std::collections::{BTreeMap, HashMap};
 
-use crate::model::{Collector, EvacuationFailure, Event, Heap, Kind, Log};
+use crate::model::{Collector, EvacuationFailure, Event, Heap, Kind, Log, StallTimes, Stalls};
 use crate::room::{Basis, Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
 use crate::stats::Summary;
 use crate::units::{count, millis, percent_down, size, span};
@@ -51,6 +51,10 @@ pub fn find(log: &Log, s: &Summary) -> Vec<Finding> {
         humongous_allocations(log),
         throughput,
         time_to_safepoint(log),
+        out_of_memory(&log.stalls),
+        allocation_stalls(&log.stalls),
+        relocation_stalls(&log.stalls),
+        requested_cycles(log),
         unrecognized(s),
     ];
     found.extend(others.into_iter().flatten());
@@ -846,6 +850,12 @@ fn throughput(log: &Log, s: &Summary, is_nearly_full: bool) -> Option<Finding> {
 }
 
 fn throughput_advice(log: &Log, is_nearly_full: bool) -> String {
+    if log.collector == Collector::Zgc {
+        return "Pauses of ZGC do not grow with the heap, so -Xmx hardly changes them. Long ones \
+                usually mean that the JVM gets too little CPU time: check the CPU limit of its \
+                container and what else runs on the machine."
+            .to_string();
+    }
     let main = main_reason(log);
     let (cause, full_gcs, otherwise) = match main {
         MainReason::Humongous => {
@@ -966,6 +976,101 @@ fn main_reason(log: &Log) -> MainReason {
         .max_by(|(_, a), (_, b)| a.total_cmp(b))
         .filter(|&(_, ms)| ms > heap_ms)
         .map_or(HEAP, |(reason, _)| reason)
+}
+
+fn out_of_memory(stalls: &Stalls) -> Option<Finding> {
+    (stalls.out_of_memory > 0).then(|| Finding {
+        severity: Severity::Critical,
+        title: "The application ran out of memory".to_string(),
+        evidence: format!(
+            "{} failed with an OutOfMemoryError, because the heap was full.",
+            count(stalls.out_of_memory, "allocation")
+        ),
+        advice: "Raise -Xmx, or look for a leak in a heap dump. \
+                 -XX:+HeapDumpOnOutOfMemoryError writes one when this happens."
+            .to_string(),
+    })
+}
+
+/// `2 allocation stalls, the longest 1.000 s`
+fn stall_title(noun: &str, stalls: StallTimes) -> String {
+    let longest = millis(stalls.max_ms);
+    if stalls.count == 1 {
+        format!("1 {noun} of {longest}")
+    } else {
+        format!("{}, the longest {longest}", count(stalls.count, noun))
+    }
+}
+
+/// `, 12.000 s in total`. For one, the title says it already.
+fn stall_total(stalls: StallTimes) -> String {
+    if stalls.count == 1 {
+        String::new()
+    } else {
+        format!(", {} in total", millis(stalls.total_ms))
+    }
+}
+
+fn allocation_stalls(stalls: &Stalls) -> Option<Finding> {
+    let stalls = stalls.allocation;
+    (stalls.count > 0).then(|| Finding {
+        severity: Severity::Critical,
+        title: stall_title("allocation stall", stalls),
+        evidence: format!(
+            "The heap was full, so threads had to wait until ZGC freed memory{}. Each stall holds \
+             up one thread, not the whole application.",
+            stall_total(stalls)
+        ),
+        advice: "Raise -Xmx. If CPU time is left, more -XX:ConcGCThreads let ZGC free memory \
+                 faster. If the heap in use after collections keeps growing, look for a leak in a \
+                 heap dump."
+            .to_string(),
+    })
+}
+
+fn relocation_stalls(all: &Stalls) -> Option<Finding> {
+    let stalls = all.relocation;
+    let is_long = Stalls {
+        relocation: stalls,
+        ..Stalls::default()
+    }
+    .are_serious();
+    (stalls.count > 0).then(|| Finding {
+        severity: if is_long {
+            Severity::Warning
+        } else {
+            Severity::Info
+        },
+        title: stall_title("relocation stall", stalls),
+        evidence: format!(
+            "Threads had to wait for objects that ZGC was moving{}. Each stall holds up one \
+             thread, not the whole application.",
+            stall_total(stalls)
+        ),
+        advice: if is_long {
+            "This usually means that ZGC had too little free memory to move objects to. Raise -Xmx."
+        } else {
+            "Nothing to do about waits this short, unless they add up. A larger -Xmx makes them \
+             rarer."
+        }
+        .to_string(),
+    })
+}
+
+/// Cycles of a collector that has no full GCs, so that a request does not stop the application.
+fn requested_cycles(log: &Log) -> Option<Finding> {
+    let is_requested = |e: &&Event| !e.is_pause() && Reason::of(e) == Reason::SystemGc;
+    let number = log.events.iter().filter(is_requested).count();
+    (number > 0).then(|| Finding {
+        severity: Severity::Info,
+        title: format!("{} requested by System.gc()", count(number, "collection")),
+        evidence: "ZGC collected while the application ran. Only the thread that calls \
+                   System.gc() waits for the end."
+            .to_string(),
+        advice: "Find the caller and check whether it needs this, because each collection takes \
+                 CPU time."
+            .to_string(),
+    })
 }
 
 fn time_to_safepoint(log: &Log) -> Option<Finding> {

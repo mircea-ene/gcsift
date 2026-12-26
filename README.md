@@ -4,7 +4,9 @@
 
 gcsift reads JVM garbage collection logs and tells you whether GC caused a problem, which event did it, and whether your tuning change helped.
 
-> **Status: early development.** `gcsift report` (text, JSON and HTML), `gcsift check` and `gcsift compare` work for logs of G1, Parallel and Serial. The rest is planned.
+> **Status: early development.** `gcsift report` (text, JSON and HTML), `gcsift check` and `gcsift compare` work for logs of G1, Parallel, Serial and ZGC (with one or two generations). The rest is planned.
+>
+> Log ZGC with `-Xlog:gc*`. With only `-Xlog:gc`, it logs no pauses and no allocation rate, just collections and the waits of single threads (stalls).
 
 ## Planned for the first version
 

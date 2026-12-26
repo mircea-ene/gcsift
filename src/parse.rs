@@ -6,9 +6,13 @@ use std::path::PathBuf;
 
 use crate::collector::{self, CollectorParser};
 use crate::input::{self, RawLine, Warnings};
-use crate::line::{EPOCH_MIN_SECS, Line, parse_decimal, parse_line, records, strip_escapes};
-use crate::model::{Clock, Collector, Error, EvacuationFailure, Log, Safepoint, Unfinished};
-use crate::runs::{FinishedRun, Run, Sequences, is_whole_pause_end};
+use crate::line::{
+    EPOCH_MIN_SECS, Line, parse_decimal, parse_line, records, split_generation, strip_escapes,
+};
+use crate::model::{
+    Clock, Collector, Error, EvacuationFailure, Log, Safepoint, Stalls, Unfinished,
+};
+use crate::runs::{FinishedRun, Run, Sequences, is_in_order};
 use crate::units::count;
 
 /// What to call a pause whose line does not tell.
@@ -150,7 +154,7 @@ impl Reader {
                 wall_s: None,
                 clock: None,
                 events: Vec::new(),
-                stalls: 0,
+                stalls: Stalls::default(),
                 safepoints: Vec::new(),
                 unrecognized: 0,
                 unread_pauses: 0,
@@ -259,10 +263,20 @@ impl Reader {
             self.log.unrecognized += 1;
             self.log.unread_pauses += u64::from(event.starts_with("Pause"));
         }
+        if is_partial
+            && l.has_gc_tag()
+            && l.gc_id.is_none()
+            && self.collector.is_some_and(collector::can_stall)
+            && collector::may_become_stall(l.msg)
+        {
+            self.log.may_have_gc = true;
+            self.log.unrecognized += 1;
+            self.log.stalls.unread += 1;
+        }
         let mut ended = None;
         // A start line that is cut before it says what starts.
         if is_partial
-            && l.has_tag("start")
+            && collector::is_for_pauses(self.collector, l)
             && l.gc_id
                 .map_or_else(|| may_become_gc_id(l.msg), |_| "Pause".starts_with(l.msg))
         {
@@ -274,11 +288,10 @@ impl Reader {
         if self.log.jdk.is_none() {
             self.log.jdk = parse_version(l.msg);
         }
-        if let Some(size) = l.msg.strip_prefix("Heap Max Capacity: ") {
-            // One entry for each run so far.
-            if let Some(max_kb) = self.log.max_heap_kb.last_mut() {
-                *max_kb = collector::parse_kb(size).max(*max_kb);
-            }
+        let max_heap_kb = collector::max_heap_kb(l, self.run.tagged.is_none());
+        // One entry for each run so far.
+        if let Some(max_kb) = self.log.max_heap_kb.last_mut() {
+            *max_kb = max_heap_kb.max(*max_kb);
         }
         if let Some(safepoint) = safepoint {
             self.log.safepoints.push(safepoint);
@@ -295,7 +308,7 @@ impl Reader {
         let is_quoted = !l.has_gc_tag() && self.run.tagged != Some(false);
         if let Some(gc_id) = l.gc_id
             && !is_quoted
-            && is_whole_pause_end(l.msg)
+            && is_in_order(l.msg)
         {
             if !is_nested {
                 self.has_just_returned = self.sequences.add(gc_id, l);
@@ -325,9 +338,16 @@ impl Reader {
         if let Some(found) = collector::from_event(l).filter(|_| is_jvms) {
             self.found_collector(found)?;
         } else if self.collector.is_none() {
-            return Ok(l.gc_id.is_some()
-                && collector::looks_timed(l.msg)
-                && self.hold(raw, l, is_open_around));
+            let is_event = if l.gc_id.is_some() {
+                collector::looks_timed(l.msg)
+            } else {
+                is_jvms && collector::is_stall(l.msg)
+            };
+            return Ok(is_event && self.hold(raw, l, is_open_around));
+        }
+        // Stalls have no GC id, so an application can print something like them.
+        if l.gc_id.is_none() && !is_jvms {
+            return Ok(false);
         }
         let known = self.log.events.len();
         let is_nested = self.event_line(l, is_open_around)?;
@@ -501,11 +521,12 @@ impl Reader {
     }
 
     /// Whether the line is the JVM's, so that its clock counts. Without tags, only GC ids,
-    /// safepoints and the `Heap` line at exit can be told from application output.
+    /// safepoints, stalls and the `Heap` line at exit can be told from application output.
     fn is_jvm_line(&self, l: &Line, is_safepoint: bool) -> bool {
         let untagged = self.run.tagged == Some(false)
             || (self.held_banner.is_some() && l.tags.is_none() && l.has_clock());
-        l.gc_id.is_some() || l.has_gc_tag() || (untagged && (is_safepoint || l.msg == "Heap"))
+        let is_known = is_safepoint || l.msg == "Heap" || collector::is_stall(l.msg);
+        l.gc_id.is_some() || l.has_gc_tag() || (untagged && is_known)
     }
 
     /// Handles a line reading `Using G1`, which an application may print too.
@@ -807,7 +828,7 @@ impl Reader {
 /// A completed event behind other text: `hello[0.3s] GC(2) Pause ... 0.5ms`.
 fn hidden_event(msg: &str) -> Option<&str> {
     let (_, rest) = msg.rsplit_once("] GC(")?;
-    let (_, event) = rest.split_once(") ")?;
+    let (_, event) = split_generation(rest.split_once(") ")?.1);
     collector::looks_timed(event).then_some(event)
 }
 
@@ -821,13 +842,16 @@ fn may_become_gc_id(text: &str) -> bool {
 
 /// What to call a pause by its first words. Fixed texts, because they are printed.
 fn pause_name(msg: &str) -> &'static str {
-    const NAMES: [&str; 6] = [
+    const NAMES: [&str; 9] = [
         "Pause Young",
         "Pause Full",
         "Pause Mixed",
         "Pause Remark",
         "Pause Cleanup",
         "Pause Initial Mark",
+        "Pause Mark Start",
+        "Pause Mark End",
+        "Pause Relocate Start",
     ];
     NAMES
         .into_iter()

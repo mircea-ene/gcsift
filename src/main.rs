@@ -14,7 +14,7 @@ use gcsift::stats::{Summary, summarize};
 /// Says what is wrong in a JVM garbage collection log, and what to try.
 ///
 /// A replacement for GCViewer on the command line. Reads the unified logs of JDK 9 and later.
-/// Supports G1, Parallel and Serial. Does not support JDK 8 logs.
+/// Supports G1, Parallel, Serial and ZGC. Does not support JDK 8 logs.
 #[derive(Parser)]
 #[command(version, verbatim_doc_comment)]
 struct Cli {
@@ -31,10 +31,12 @@ enum Command {
 
 /// Explain a log: problems, what to try, and pause statistics
 ///
-/// Reads unified logs of JDK 9 and later, written by G1, Parallel or Serial. Does not support
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial or ZGC. Does not support
 /// JDK 8 logs. To get all figures, log with
 ///
 ///   -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
+///
+/// A log of ZGC with only -Xlog:gc has no pauses and no allocation rate, but it has stalls.
 #[derive(Args)]
 #[command(verbatim_doc_comment)]
 struct ReportArgs {
@@ -54,10 +56,12 @@ struct ReportArgs {
 /// Prints PASS or FAIL for each limit. Exit code 0: all pass. 1: a limit fails, also when the log
 /// lacks the data to judge it. 2: the command or the log cannot be read.
 ///
-/// Reads unified logs of JDK 9 and later, written by G1, Parallel or Serial. Does not support
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial or ZGC. Does not support
 /// JDK 8 logs. To get all figures, log with
 ///
 ///   -Xlog:gc*,safepoint:file=gc.log:time,uptime,level,tags
+///
+/// A log of ZGC with only -Xlog:gc has no pauses and no allocation rate, but it has stalls.
 #[derive(Args)]
 #[command(verbatim_doc_comment)]
 #[command(group(ArgGroup::new("limits").required(true).multiple(true)))]
@@ -71,6 +75,10 @@ struct CheckArgs {
     /// Longest P99 pause allowed
     #[arg(long, value_name = "DURATION", value_parser = duration_ms, group = "limits")]
     p99: Option<f64>,
+    /// Longest wait of a single thread for ZGC allowed. Without it, --max-pause is the limit for
+    /// that too
+    #[arg(long, value_name = "DURATION", value_parser = duration_ms, group = "limits")]
+    max_stall_ms: Option<f64>,
     /// Most full GCs allowed
     #[arg(long, value_name = "N", group = "limits")]
     max_full_gcs: Option<usize>,
@@ -81,12 +89,13 @@ struct CheckArgs {
 
 /// Compare two logs, such as before and after a tuning change
 ///
-/// Prints pause, throughput, full GC and allocation figures of both logs and how they changed.
+/// Prints pause, throughput, full GC and allocation figures of both logs and how they changed, for
+/// ZGC also those of stalls.
 /// Exit code 0: compared. 1: --fail-above is given and something is worse or cannot be compared.
 /// 2: the command or a log cannot be read.
 ///
-/// Reads unified logs of JDK 9 and later, written by G1, Parallel or Serial. Does not support
-/// JDK 8 logs.
+/// Reads unified logs of JDK 9 and later, written by G1, Parallel, Serial or ZGC. Does not support
+/// JDK 8 logs. A log of ZGC with only -Xlog:gc has no pauses and no allocation rate.
 #[derive(Args)]
 #[command(verbatim_doc_comment)]
 struct CompareArgs {
@@ -190,6 +199,9 @@ fn warn_about_data(file: &str, s: &Summary) {
             "{what} not recognized, so numbers may be incomplete."
         ));
     }
+    if s.out_of_memory > 0 {
+        warnings.push("The application ran out of memory. See the report.".to_string());
+    }
     for warning in warnings {
         say(&format!("gcsift: {file}{}", warning.replace('\n', " ")));
     }
@@ -204,6 +216,7 @@ fn run_check(args: &CheckArgs) -> Result<ExitCode, String> {
         p99_ms: args.p99,
         max_full_gcs: args.max_full_gcs,
         min_throughput_pct: args.min_throughput,
+        max_stall_ms: args.max_stall_ms,
     };
     let verdicts = check(&summary, &limits);
     print(&lines(&verdicts)).map_err(|e| format!("standard output: {e}"))?;

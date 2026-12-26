@@ -3,8 +3,8 @@ use std::fmt::Write;
 
 use super::chart::{self, Timeline};
 use super::content::{
-    CAUSE_COLUMNS, CAUSES_TITLE, WARNINGS_TITLE, cause_row, longest_rows, longest_title,
-    severity_label, summary, verdict,
+    CAUSE_COLUMNS, CAUSES_TITLE, WARNINGS_TITLE, cause_row, has_causes, longest_rows,
+    longest_title, severity_label, summary, verdict,
 };
 use crate::findings::Finding;
 use crate::model::Log;
@@ -67,7 +67,7 @@ pub fn html(log: &Log, s: &Summary, f: &[Finding]) -> String {
         );
     }
     out.push_str("</tbody>\n</table>\n</section>\n");
-    if !s.by_cause.is_empty() {
+    if has_causes(s) {
         let mut rows = vec![CAUSE_COLUMNS.map(String::from)];
         rows.extend(s.by_cause.iter().take(MAX_CAUSES).map(cause_row));
         table(&mut out, CAUSES_TITLE, &rows, 0);
