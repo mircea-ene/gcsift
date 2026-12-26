@@ -353,10 +353,13 @@ fn a_file_that_is_surely_missing_fails_the_check() {
         assert_eq!(named(["gc.log.0", "gc.log.1", "gc.log"]), None, "{clocks}");
         assert_eq!(named(["a.log", "b.log", "c.log"]), None, "{clocks}");
     }
-    // It is not missing if it comes later.
+    // It is not missing if it is in another place.
     let [first, second, last] = [0..3, 3..6, 6..9].map(|ids| file("none", 0, ids));
-    let files = [("gc.log.0", first), ("gc.log.2", last), ("gc.log", second)];
-    assert_eq!(missing(&files), None);
+    for files in [[&first, &last, &second], [&second, &first, &last]] {
+        let files = ["gc.log.0", "gc.log.2", "gc.log"].into_iter().zip(files);
+        let files: Vec<_> = files.map(|(name, text)| (name, text.clone())).collect();
+        assert_eq!(missing(&files), None);
+    }
     // All that is left of the first file is the end of an old cycle. The collections up to GC(5)
     // may have ended before it.
     let [first, last] = [2..3, 6..9].map(|ids| file("both", 0, ids));
@@ -365,16 +368,26 @@ fn a_file_that_is_surely_missing_fails_the_check() {
 
 #[test]
 fn files_that_start_at_the_same_time_are_put_in_order() {
-    let line = |second: u64, id: u64| {
-        format!(
-            "[2026-12-26T11:00:{second:02}.000+0000][{second}.000s][info][gc] GC({id}) {YOUNG}\n"
-        )
+    let line = |second: u64, millis: u64, id: u64| {
+        let wall = format!("2026-12-26T11:00:{second:02}+0000");
+        format!("[{wall}][{second}.{millis:03}s][info][gc] GC({id}) {YOUNG}\n")
     };
-    let short = line(1, 0) + &line(1, 1);
-    let long = line(1, 2) + &line(5, 3);
-    let got = parse_texts(&[("b", &long), ("a", &short)]);
-    assert_eq!(got.runs, 1);
-    assert_eq!(got.warnings, ["The files were read in time order: a, b."]);
+    for (first, second) in [
+        // The one that ends first comes first.
+        (
+            line(1, 0, 0) + &line(1, 0, 1),
+            line(1, 0, 2) + &line(5, 0, 3),
+        ),
+        // The dates are the same, but not the uptimes.
+        (
+            line(1, 100, 0) + &line(1, 200, 1),
+            line(1, 300, 2) + &line(1, 400, 3),
+        ),
+    ] {
+        let got = parse_texts(&[("b", &second), ("a", &first)]);
+        assert_eq!(got.runs, 1);
+        assert_eq!(got.warnings, ["The files were read in time order: a, b."]);
+    }
 }
 
 #[test]

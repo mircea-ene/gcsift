@@ -121,8 +121,10 @@ struct Reader {
     gap_warnings: Warnings,
     /// Whether the numbers of the files show that one is not there.
     lacks_a_number: bool,
-    /// The latest run in the middle of which a file is surely missing.
-    run_with_gap: Option<u32>,
+    /// Between which GC ids files seem to be missing, and whether that is sure for one of them,
+    /// unless it is in another place.
+    gaps: Vec<(u64, u64)>,
+    lacks_a_file: bool,
     sequences: Sequences,
     /// How often an earlier sequence of GC ids went on.
     returns: u32,
@@ -290,7 +292,8 @@ impl Reader {
             cut_warnings: Warnings::default(),
             gap_warnings: Warnings::default(),
             lacks_a_number: false,
-            run_with_gap: None,
+            gaps: Vec::new(),
+            lacks_a_file: false,
             sequences: Sequences::default(),
             returns: 0,
             has_just_returned: false,
@@ -897,9 +900,8 @@ impl Reader {
             self.restart_before_this_line();
         }
         if let Some(gap) = l.gc_id.and_then(|id| self.run.note_id(id, l)) {
-            if gap.is_one_jvm || self.lacks_a_number {
-                self.run_with_gap = Some(self.log.runs);
-            }
+            self.gaps.push((gap.from, gap.to));
+            self.lacks_a_file |= gap.is_one_jvm || self.lacks_a_number;
             self.gap_warnings.push(|| {
                 format!(
                     "GC ids jump from {} to {} at the start of {}. A file is missing or from \
@@ -1040,10 +1042,8 @@ impl Reader {
                      log."
                         .to_string(),
                 );
-            } else if let Some(run) = self.run_with_gap {
-                // What seems to be missing comes later if the files are in the wrong order.
-                let later = &self.finished[run as usize..];
-                self.log.missing_file = !later.iter().any(|run| run.headless);
+            } else {
+                self.log.missing_file = self.lacks_a_file && !self.has_file_for_a_gap();
             }
         }
         self.warn_about_unfinished();
@@ -1057,6 +1057,20 @@ impl Reader {
             None if !self.held.is_empty() => Err(Error::UnknownCollector),
             None => Err(Error::NotGcLog),
         }
+    }
+
+    /// Whether a run without its startup lines begins where GC ids jump. Then the files are in the
+    /// wrong order.
+    fn has_file_for_a_gap(&self) -> bool {
+        let events = &self.log.events;
+        (1..).zip(&self.finished).any(|(number, run)| {
+            let first = events.get(events.partition_point(|e| e.run < number));
+            let first = first.filter(|e| run.headless && e.run == number);
+            first.and_then(|e| e.gc_id).is_some_and(|id| {
+                let is_in = |&(from, to): &(u64, u64)| from < id && id < to;
+                self.gaps.iter().any(is_in)
+            })
+        })
     }
 
     fn warn_about_unfinished(&mut self) {

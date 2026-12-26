@@ -143,14 +143,17 @@ fn in_time_order(files: Vec<Input>, warnings: &mut Vec<String>) -> Vec<Input> {
 
 /// Positions in time order, or as given if the files overlap in time.
 fn order_by_wall(excerpts: &[Excerpt]) -> Vec<usize> {
-    let mut spans: Vec<(usize, Span)> = excerpts
-        .iter()
-        .filter_map(|e| Some((e.at, e.wall?)))
-        .collect();
-    spans.sort_by(|(_, a), (_, b)| {
-        let by_first = a.first.total_cmp(&b.first);
-        by_first.then(a.last.total_cmp(&b.last))
+    let mut sorted: Vec<(&Excerpt, Span)> =
+        excerpts.iter().filter_map(|e| Some((e, e.wall?))).collect();
+    sorted.sort_by(|(e, a), (f, b)| {
+        let uptime = |e: &Excerpt| e.uptime.map_or(0.0, |uptime| uptime.first);
+        let by_wall = a.first.total_cmp(&b.first);
+        // Files that start at the same time are of one JVM.
+        by_wall
+            .then(uptime(e).total_cmp(&uptime(f)))
+            .then(a.last.total_cmp(&b.last))
     });
+    let spans: Vec<(usize, Span)> = sorted.iter().map(|(e, span)| (e.at, *span)).collect();
     let is_backward = |s: &Span| s.last < s.first - MAX_JITTER_S;
     let overlap = |pair: &[(usize, Span)]| pair[1].1.first < pair[0].1.last - MAX_JITTER_S;
     if spans.iter().any(|(_, s)| is_backward(s)) || spans.windows(2).any(overlap) {
