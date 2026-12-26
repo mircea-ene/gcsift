@@ -39,7 +39,7 @@ A JVM that was restarted and wrote to the same file is fine: gcsift tells the ru
 
 - gcsift usually notices, and says that the lines are mixed. Pause lengths and the number of full GCs are still right. Run time, throughput, allocation rate, pacing and the number of runs are then unknown, so `--min-throughput` fails.
 - `check` can fail although no limit is broken, because the start of one JVM's pause cannot always be matched with its end. This is most likely without `time` and `uptime`, and for Shenandoah.
-- `check` can pass although one JVM was killed during a pause. This happens if another one ends a pause of the same kind, with the same GC id, within 20 ms, or at any time if the lines have no timestamps.
+- `check` can pass although one JVM was killed during a pause. This happens if another one ends a pause of the same kind, with the same GC id, within 20 ms, or at any time if the lines have no timestamps. It can also happen if two Shenandoah JVMs write to it and only one of them logs tags.
 - The number of evacuation failures can be slightly wrong.
 - If the second JVM did only one or two collections, the log can look like that of one JVM that was restarted. The run time is then too long.
 - Two logs with only `uptime`, joined into one file, can look like one JVM if the second one begins at a later uptime and lacks its startup lines.
