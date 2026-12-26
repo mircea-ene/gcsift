@@ -9,6 +9,10 @@ use crate::model::{Clock, Collector, Event, Kind, Log, Stalls, Unfinished};
 
 const LONGEST: usize = 5;
 
+/// With fewer, what was allocated before the first cycle and after the last one, which is not
+/// counted, is too large a part.
+pub(crate) const MIN_CYCLES: usize = 10;
+
 /// What `by_cause` calls pauses that log no cause, such as Remark and Cleanup.
 pub(crate) const NO_CAUSE: &str = "(no cause)";
 
@@ -57,6 +61,9 @@ pub struct Summary {
     pub longest: Vec<Event>,
     /// Allocation rate in MiB per second.
     pub alloc_mb_per_s: Option<f64>,
+    /// What the cycles lack to tell the allocation rate. `None` for collectors without cycles.
+    #[serde(skip)]
+    pub no_allocation: Option<NoAllocation>,
     pub safepoint_total_ms: Option<f64>,
     pub max_time_to_safepoint_ms: Option<f64>,
     /// How often single threads had to wait. Not in the pauses or the throughput. `None` if the log
@@ -85,6 +92,17 @@ pub struct Summary {
     pub warnings: Vec<String>,
     /// The maximum heap of each run, in order.
     pub max_heap_kb: Vec<Option<u64>>,
+}
+
+/// Why the cycles of a log do not tell what was allocated.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoAllocation {
+    /// Not all of them have their tables.
+    NoTables,
+    /// There are only so many, less than `MIN_CYCLES`.
+    FewCycles(usize),
+    /// Too little was allocated after the first cycle of a run.
+    BeforeFirst,
 }
 
 impl Summary {
@@ -167,12 +185,14 @@ pub fn summarize(log: &Log) -> Summary {
     let throughput_pct = wall_s.zip(pauses.as_ref()).map(|(wall_s, pauses)| {
         (100.0 * (1.0 - pauses.total_ms / 1000.0 / wall_s)).clamp(0.0, 100.0)
     });
+    let (allocated_kb, no_allocation) = if collector::hides_allocation(log.collector) {
+        let allocated = allocated_in_cycles_kb(&log.events);
+        (allocated.ok(), allocated.err())
+    } else {
+        (allocated_kb(&log.events), None)
+    };
     let alloc_mb_per_s = wall_s
-        .zip(if collector::hides_allocation(log.collector) {
-            allocated_in_cycles_kb(&log.events)
-        } else {
-            allocated_kb(&log.events)
-        })
+        .zip(allocated_kb)
         .map(|(wall_s, kb)| kb as f64 / 1024.0 / wall_s);
     let stalls = collector::can_stall(log.collector).then_some(log.stalls);
     let stalls = stalls.map(|stalls| stalls.are_logged.then_some(stalls));
@@ -194,6 +214,7 @@ pub fn summarize(log: &Log) -> Summary {
         by_cause,
         longest: longest.into_iter().cloned().collect(),
         alloc_mb_per_s,
+        no_allocation,
         safepoint_total_ms: safepoints.map(|all| all.iter().map(|s| s.total_ms).sum()),
         max_time_to_safepoint_ms: safepoints
             .map(|all| all.iter().map(|s| s.reaching_ms).fold(0.0, f64::max)),
@@ -286,12 +307,13 @@ fn allocated_kb(events: &[Event]) -> Option<u64> {
     allocated
 }
 
-/// What the log says was allocated during cycles and between them. `None` if no run has two cycles
-/// that tell, or if one does not tell although it began within the log. A run whose first lines are
-/// missing can begin with the ends of such cycles. `None` also if a JVM may have allocated more
-/// before its first cycle, which can be missing here, than after it.
-fn allocated_in_cycles_kb(events: &[Event]) -> Option<u64> {
+/// What the log says was allocated during cycles and between them. All cycles must tell, except that
+/// a run whose first lines are missing can begin with the ends of some that do not. There must be
+/// enough of them, and two in one run. A JVM may have allocated more before its first cycle, which
+/// can be missing here, than after it: then this says nothing.
+fn allocated_in_cycles_kb(events: &[Event]) -> Result<u64, NoAllocation> {
     let (mut allocated, mut has_two) = (0_u64, false);
+    let mut number = 0;
     let mut before_first_kb = 0_u64;
     for events in events.chunk_by(|a, b| a.run == b.run) {
         let mut least_id = None;
@@ -302,19 +324,30 @@ fn allocated_in_cycles_kb(events: &[Event]) -> Option<u64> {
                         before_first_kb = before_first_kb.saturating_add(heap.before_kb);
                     }
                     allocated = allocated.saturating_add(kb);
+                    number += 1;
                     has_two |= known.is_some();
                     least_id = known.or(Some(cycle.gc_id)).min(Some(cycle.gc_id));
                 }
-                (None, Some(least_id)) if cycle.gc_id > least_id => return None,
+                (None, Some(least_id)) if cycle.gc_id > least_id => {
+                    return Err(NoAllocation::NoTables);
+                }
                 (None, _) => {}
             }
         }
         let has_cycles = events.iter().any(|e| !e.is_pause());
         if has_cycles && least_id.is_none() {
-            return None;
+            return Err(NoAllocation::NoTables);
         }
     }
-    (has_two && allocated >= before_first_kb).then_some(allocated)
+    if number == 0 {
+        Err(NoAllocation::NoTables)
+    } else if number < MIN_CYCLES {
+        Err(NoAllocation::FewCycles(number))
+    } else if !has_two || allocated < before_first_kb {
+        Err(NoAllocation::BeforeFirst)
+    } else {
+        Ok(allocated)
+    }
 }
 
 #[cfg(test)]

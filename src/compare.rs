@@ -13,8 +13,12 @@ const FEW_PAUSES: usize = 30;
 /// by that much, and nobody can notice it.
 const LEAST_MS: f64 = 0.1;
 
-/// The same for the sum of all pauses in a minute, which has the noise of each: 0.01% of the time.
+/// The same for the sum of all pauses or stalls in a minute, which has the noise of each: 0.01% of
+/// the time.
 const LEAST_MS_PER_MINUTE: f64 = 6.0;
+
+/// The same for throughput, in percentage points.
+const LEAST_THROUGHPUT_PCT: f64 = 0.01;
 
 /// Which direction of change is an improvement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,6 +26,8 @@ enum Better {
     Lower,
     /// Lower, and any rise is a failure, however small.
     NoRise,
+    /// None at all. Whether more of them are worse is for other figures to say.
+    None,
     Higher,
     Neither,
 }
@@ -49,7 +55,11 @@ const fn pause_metric(
     }
 }
 
-const fn stall_metric(name: &'static str, value: fn(&Summary) -> Option<f64>) -> Metric {
+const fn stall_metric(
+    name: &'static str,
+    least_change: f64,
+    value: fn(&Summary) -> Option<f64>,
+) -> Metric {
     Metric {
         name,
         value,
@@ -57,7 +67,7 @@ const fn stall_metric(name: &'static str, value: fn(&Summary) -> Option<f64>) ->
             unit: Unit::Millis,
             better: Better::Lower,
             of_pauses: false,
-            least_change: LEAST_MS,
+            least_change,
         },
     }
 }
@@ -89,9 +99,16 @@ const METRICS: [Metric; 8] = [
     pause_metric("pause time per minute", LEAST_MS_PER_MINUTE, |s| {
         Some(s.pauses.as_ref()?.total_ms * 60.0 / measured_s(s)?)
     }),
-    other_metric("throughput", Unit::Percent, Better::Higher, |s| {
-        s.throughput_pct
-    }),
+    Metric {
+        name: "throughput",
+        value: |s| s.throughput_pct,
+        kind: Kind {
+            unit: Unit::Percent,
+            better: Better::Higher,
+            of_pauses: false,
+            least_change: LEAST_THROUGHPUT_PCT,
+        },
+    },
     other_metric("full GCs per hour", Unit::PerHour, Better::Lower, |s| {
         Some(s.full_gcs as f64 * 3600.0 / measured_s(s)?)
     }),
@@ -101,10 +118,14 @@ const METRICS: [Metric; 8] = [
 ];
 
 /// Only if one of the collectors can stall threads. The other has no stalls then.
-const STALL_METRICS: [Metric; 2] = [
-    stall_metric("max stall", |s| Some(stalls(s)?.max_ms())),
-    stall_metric("stall time per minute", |s| {
+const STALL_METRICS: [Metric; 3] = [
+    stall_metric("max stall", LEAST_MS, |s| Some(stalls(s)?.max_ms())),
+    stall_metric("stall time per minute", LEAST_MS_PER_MINUTE, |s| {
         Some(stalls(s)?.total_ms() * 60.0 / measured_s(s)?)
+    }),
+    // The first ones say that ZGC found no room, however short they are.
+    other_metric("allocation stalls", Unit::Count, Better::None, |s| {
+        Some(stalls(s)?.allocation.count as f64)
     }),
 ];
 
@@ -163,9 +184,6 @@ pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
     let have_stalls = can_stall(a.collector) || can_stall(b.collector);
     let stall_metrics = STALL_METRICS.iter().filter(|_| have_stalls);
     let ran_out = a.out_of_memory > 0 || b.out_of_memory > 0;
-    // The first stalls are more than a difference in length. Pauses have no such case: without any,
-    // there is no figure for them.
-    let are_first_stalls = stalls(a).is_some_and(|stalls| stalls.count() == 0);
     METRICS
         .iter()
         .chain(stall_metrics)
@@ -179,12 +197,6 @@ pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
             };
             let (before, after) = ((metric.value)(a), (metric.value)(b));
             let both = before.zip(after);
-            let is_new = are_first_stalls && !metric.kind.of_pauses;
-            let least_change = if is_new {
-                0.0
-            } else {
-                metric.kind.least_change
-            };
             Delta {
                 metric: metric.name,
                 before,
@@ -201,9 +213,10 @@ pub fn compare(a: &Summary, b: &Summary) -> Vec<Delta> {
                 worse: both.is_some_and(|(before, after)| {
                     differ(before, after)
                         // 0.2 to 0.3 can come out slightly below 0.1.
-                        && (after - before).abs() >= least_change - 1e-9
+                        && (after - before).abs() >= metric.kind.least_change - 1e-9
                         && match metric.kind.better {
                             Better::Lower | Better::NoRise => after > before,
+                            Better::None => before == 0.0,
                             Better::Higher => after < before,
                             Better::Neither => false,
                         }
@@ -450,6 +463,17 @@ mod tests {
         (a.throughput_pct, b.throughput_pct) = (Some(99.0), Some(98.0));
         assert!(delta(&compare(&a, &b), "throughput").worse);
         assert!(!delta(&compare(&b, &a), "throughput").worse);
+        // Two runs of one setup differ by a few thousandths of a percentage point.
+        let mut is_worse = |before, after| {
+            (a.throughput_pct, b.throughput_pct) = (Some(before), Some(after));
+            let deltas = compare(&a, &b);
+            let worse = delta(&deltas, "throughput").worse;
+            assert_eq!(failures(&deltas, 0.0).len(), usize::from(worse));
+            worse
+        };
+        assert!(!is_worse(99.99, 99.9801));
+        assert!(is_worse(99.99, 99.98));
+        assert!(is_worse(50.0, 49.99));
     }
 
     #[test]

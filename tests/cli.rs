@@ -948,6 +948,14 @@ fn zgc_stalls_show_in_every_command() {
     let (code, out) = run(&["compare", &other, &path, "--fail-above", "1000"]);
     assert_eq!(code, 1);
     assert!(out.contains("FAIL  max stall is worse"), "{out}");
+    let help = run(&["compare", "--help"]).1.replace('\n', " ");
+    for part in [
+        "stall times that differ by less than 6 ms per minute",
+        "0.01 percentage points",
+        "first allocation stalls",
+    ] {
+        assert!(help.contains(part), "{help}");
+    }
     let help = run(&["check", "--help"]).1;
     for part in ["--max-stall <DURATION>", "NOTE", "OutOfMemoryError"] {
         assert!(help.contains(part), "{help}");

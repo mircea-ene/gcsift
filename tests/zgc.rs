@@ -2,7 +2,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use gcsift::check::{Limits, Verdict, check, lines};
-use gcsift::compare::{Delta, compare, failures};
+use gcsift::compare::{Delta, compare, failures, not_compared};
 use gcsift::findings::{Finding, Severity, find};
 use gcsift::model::{Collector, Event, Heap, Kind, Log};
 use gcsift::parse::{parse, parse_files};
@@ -317,21 +317,75 @@ fn tables(at: u32, start: u32, allocated: u32, end: u32) -> String {
     )
 }
 
+/// Cycles on JDK 17 without any allocation, with 90 MB in use.
+fn quiet(at: std::ops::RangeInclusive<u32>) -> String {
+    at.map(|at| tables(at, 90, 0, 90)).collect()
+}
+
+/// Minor collections at 4 s without any allocation.
+fn quiet_minor(ids: std::ops::RangeInclusive<u32>) -> String {
+    let end = "Minor Collection (Warmup) 90M(9%)->90M(9%) 0.001s";
+    ids.map(|id| {
+        let table = age_table(4, id, "y", 0, 0);
+        format!("{table}[4.000s][info][gc] GC({id}) {end}\n")
+    })
+    .collect()
+}
+
+#[test]
+fn few_collections_do_not_tell_the_allocation_rate() {
+    let start = tables(1, 200, 36, 98) + &tables(2, 200, 90, 90);
+    let pause = "[4.000s][info][gc,phases] GC(1) y: Pause Mark End 0.001ms\n";
+    let minor = age_table(1, 0, "y", 60, 5)
+        + "[1.000s][info][gc] GC(0) Minor Collection (Warmup) 65M(9%)->98M(9%) 0.001s\n"
+        + pause;
+    for (nine, ten) in [
+        (start.clone() + &quiet(3..=9), start + &quiet(3..=10)),
+        (
+            minor.clone() + &quiet_minor(1..=8),
+            minor + &quiet_minor(1..=9),
+        ),
+    ] {
+        assert_eq!(summary(&nine).alloc_mb_per_s, None);
+        let rate = row(&text_report(&nine), "Allocation rate");
+        assert!(
+            rate.starts_with("not available") && rate.contains("only 9 collections"),
+            "{rate}"
+        );
+        assert!(summary(&ten).alloc_mb_per_s.is_some());
+        // It says nothing about whether a change is good, so it cannot fail a comparison.
+        let deltas = compare(&summary(&nine), &summary(&ten));
+        assert!(failures(&deltas, 1e6).is_empty());
+        assert_eq!(not_compared(&deltas), ["allocation rate"]);
+    }
+}
+
+#[test]
+fn runs_with_one_collection_each_do_not_tell_the_allocation_rate() {
+    let run = format!(
+        "{BANNER}{}[5.000s][info][gc,init] x\n",
+        tables(1, 30, 36, 98)
+    );
+    let s = summarize(&log(&run.repeat(10)));
+    assert_eq!((s.runs, s.throughput_pct.is_some()), (Some(10), true));
+    assert_eq!(s.alloc_mb_per_s, None);
+}
+
 #[test]
 fn allocation_during_a_cycle_counts() {
     // 36 MB in the first cycle, 102 MB to the second one and 90 MB in it.
-    let s = summary(&(tables(1, 200, 36, 98) + &tables(2, 200, 90, 90)));
+    let s = summary(&(tables(1, 200, 36, 98) + &tables(2, 200, 90, 90) + &quiet(3..=10)));
     let wall_s = s.wall_s.unwrap();
     close(s.alloc_mb_per_s.unwrap(), (36.0 + 102.0 + 90.0) / wall_s);
 }
 
 #[test]
 fn there_is_no_allocation_rate_without_all_tables() {
-    let basic = "[3.000s][info][gc] GC(2) Garbage Collection (Warmup) 200M(9%)->98M(9%)\n";
+    let basic = "[11.000s][info][gc] GC(10) Garbage Collection (Warmup) 200M(9%)->98M(9%)\n";
     let one = tables(1, 200, 36, 98);
-    let two = one.clone() + &tables(2, 200, 90, 90);
-    assert!(summary(&two).alloc_mb_per_s.is_some());
-    for text in [one, two + basic] {
+    let all = one.clone() + &tables(2, 200, 90, 90) + &quiet(3..=10);
+    assert!(summary(&all).alloc_mb_per_s.is_some());
+    for text in [one, all + basic] {
         let s = summary(&text);
         assert!(s.throughput_pct.is_some());
         assert_eq!(s.alloc_mb_per_s, None);
@@ -377,6 +431,7 @@ fn allocation_is_what_the_youngest_objects_took() {
         age_table(3, 2, "y", 30, 3),
         "[3.000s][info][gc] GC(2) Minor Collection (Warmup) 65M(9%)->98M(9%) 0.001s\n".into(),
         age_table(3, 1, "O", 800, 800),
+        quiet_minor(3..=9),
         "[4.000s][info][gc] GC(1) Major Collection (Warmup) 260M(9%)->98M(9%) 0.001s\n".into(),
         "[4.006s][info][gc,phases] GC(1) O: Pause Relocate Start 0.001ms\n".into(),
     ]
@@ -417,6 +472,7 @@ fn a_collection_can_find_that_nothing_was_allocated() {
             last,
             pause.into(),
             end(4),
+            quiet_minor(5..=11),
         ];
         let s = summary(&parts.concat());
         Some(s.alloc_mb_per_s? * s.wall_s?)
@@ -435,6 +491,7 @@ fn there_is_no_allocation_rate_of_two_generations_without_age_tables() {
         age_table(2, 1, "y", 60, 5),
         "[2.000s][info][gc] GC(1) Minor Collection (Warmup) 65M(9%)->98M(9%) 0.001s\n".into(),
         "[2.000s][info][gc,phases] GC(1) y: Pause Mark End 0.001ms\n".into(),
+        quiet_minor(2..=9),
     ]
     .concat();
     assert!(summary(&with).alloc_mb_per_s.is_some());
@@ -448,15 +505,18 @@ fn there_is_no_allocation_rate_of_two_generations_without_age_tables() {
 #[test]
 fn a_log_too_short_to_tell_has_no_allocation_rate() {
     // More was allocated before the first collection than from there on: 200 MB, and then 199 MB.
-    let text = tables(1, 200, 36, 98) + &tables(2, 200, 61, 90);
+    let text = tables(1, 200, 36, 98) + &tables(2, 200, 61, 90) + &quiet(3..=10);
     assert_eq!(summary(&text).alloc_mb_per_s, None);
     // The heap was full before the first collection, and no collection found room.
-    let text = tables(1, 256, 0, 256) + &tables(2, 256, 0, 256);
+    let text: String = (1..=10).map(|at| tables(at, 256, 0, 256)).collect();
     assert_eq!(summary(&text).alloc_mb_per_s, None);
     let rate = row(&text_report(&text), "Allocation rate");
-    assert!(rate.starts_with("not available"), "{rate}");
+    assert!(
+        rate.starts_with("not available") && rate.contains("first collection"),
+        "{rate}"
+    );
     // Of a log that begins later, what is in use at first says nothing.
-    let later = text.replace("GC(1)", "GC(8)").replace("GC(0)", "GC(7)");
+    let later = text.replace("GC(", "GC(1");
     assert_eq!(summary(&later).alloc_mb_per_s, Some(0.0));
 }
 
@@ -501,7 +561,8 @@ fn fixtures_match_independent_count() {
         assert_eq!((log.unrecognized, log.unfinished.len()), (0, 0), "{name}");
         assert_eq!(log.warnings, Vec::<String>::new(), "{name}");
         assert_eq!(log.max_heap_kb, [Some(128 << 10)], "{name}");
-        assert!(s.alloc_mb_per_s.is_some(), "{name}");
+        // One has only 7 cycles.
+        assert_eq!(s.alloc_mb_per_s.is_some(), name == "zgc.log", "{name}");
         let safepoints = raw.matches("Reaching safepoint: ").count();
         assert_eq!(log.safepoints.len(), safepoints, "{name}");
         // The cut in the middle leaves whole cycles.
@@ -1105,27 +1166,48 @@ fn compare_fails_for_more_errors_for_lack_of_memory() {
 
 #[test]
 fn compare_takes_very_small_differences_for_noise() {
-    let stall = |ms: f64| {
+    // One pause and some stalls in a minute, all of the same length.
+    let stalled = |kind: &str, number: usize, ms: f64| {
+        let stall = format!("[30.0s][info][gc] {kind} Stall (main) {ms:.3}ms\n");
         summary(&format!(
-            "[1.0s][info][gc] Relocation Stall (main) {ms:.3}ms\n\
-             [2.0s][info][gc,phases] GC(0) Pause Mark Start 0.010ms\n"
+            "[1.0s][info][gc,phases] GC(0) Pause Mark Start 0.010ms\n{}\
+             [60.006s][info][gc] GC(0) Garbage Collection (Warmup) 9M(1%)->2M(1%)\n",
+            stall.repeat(number)
         ))
     };
-    let max = |before: &Summary, after: &Summary| {
+    let worse = |before: &Summary, after: &Summary| -> Vec<&'static str> {
         let deltas = compare(before, after);
-        deltas
-            .into_iter()
-            .find(|d| d.metric == "max stall")
-            .unwrap()
+        let worse: Vec<_> = deltas.iter().filter(|d| d.worse).collect();
+        assert_eq!(failures(&deltas, 0.0).len(), worse.len());
+        worse.iter().map(|d| d.metric).collect()
     };
-    assert!(!max(&stall(0.2), &stall(0.299)).worse);
-    assert!(max(&stall(0.2), &stall(0.3)).worse);
-    // The first stall is more than a difference in length, but a stall of 0 ms is a stall.
-    let none = summary(
-        "[2.0s][info][gc,phases] GC(0) Pause Mark Start 0.010ms\n[2.0s][info][gc] GC(0) Garbage Collection (Warmup) 9M(1%)->2M(1%)\n",
-    );
-    assert!(max(&none, &stall(0.05)).worse);
-    assert!(!max(&stall(0.0), &stall(0.05)).worse);
+    let (max, total) = ("max stall", "stall time per minute");
+    let relocation = |number, ms| stalled("Relocation", number, ms);
+    let none = Vec::<&str>::new();
+    assert_eq!(worse(&relocation(1, 0.2), &relocation(1, 0.299)), none);
+    assert_eq!(worse(&relocation(1, 0.2), &relocation(1, 0.3)), [max]);
+    assert_eq!(worse(&relocation(3, 0.3), &relocation(4, 0.3)), none);
+    assert_eq!(worse(&relocation(10, 0.3), &relocation(29, 0.3)), none);
+    assert_eq!(worse(&relocation(10, 0.3), &relocation(30, 0.3)), [total]);
+    // The first relocation stalls are part of ordinary work.
+    let calm = relocation(0, 0.0);
+    assert_eq!(worse(&calm, &relocation(60, 0.099)), none);
+    assert_eq!(worse(&calm, &relocation(1, 0.1)), [max]);
+    assert_eq!(worse(&calm, &relocation(100, 0.06)), [total]);
+
+    // The first allocation stalls say that there was no room, however short they are, and also if
+    // relocation stalls were longer before.
+    let first = "allocation stalls";
+    let allocation = |number, ms| stalled("Allocation", number, ms);
+    for before in [&calm, &relocation(1, 0.3)] {
+        assert_eq!(worse(before, &allocation(1, 0.0)), [first]);
+        assert_eq!(worse(before, &allocation(1, 0.02)), [first]);
+    }
+    assert_eq!(worse(&calm, &allocation(1, 0.1)), [max, first]);
+    assert_eq!(worse(&allocation(1, 0.02), &allocation(2, 0.02)), none);
+    assert_eq!(worse(&allocation(1, 0.02), &calm), none);
+    let failed = failures(&compare(&calm, &allocation(1, 0.02)), 1e6);
+    assert_eq!(failed, ["allocation stalls rose from 0"]);
 }
 
 #[test]

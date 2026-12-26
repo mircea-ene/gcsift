@@ -6,7 +6,7 @@ use crate::collector;
 use crate::findings::{Finding, Severity};
 use crate::line::format_utc;
 use crate::model::{Clock, Event, StallTimes, Stalls};
-use crate::stats::{NO_CAUSE, PauseStats, Summary};
+use crate::stats::{MIN_CYCLES, NO_CAUSE, NoAllocation, PauseStats, Summary};
 use crate::units::{count, millis, percent_down, size, span};
 
 pub(crate) const NEEDS_UPTIME: &str =
@@ -16,8 +16,7 @@ const NEEDS_START: &str = "-Xlog:gc* logs it at startup from JDK 17 on";
 pub(super) const NEEDS_PAUSES: &str = "no pauses in this log, -Xlog:gc* logs all of them";
 
 const NEEDS_STALLS: &str = "-Xlog:gc* logs them";
-const NEEDS_TABLES: &str =
-    "needs the heap tables that -Xlog:gc* logs, of more collections in one JVM run";
+const NEEDS_TABLES: &str = "needs the heap tables that -Xlog:gc* logs, of all collections";
 
 pub(super) const WARNINGS_TITLE: &str = "About the input (numbers may be affected)";
 pub(super) const CAUSES_TITLE: &str = "Pauses by cause (times in ms)";
@@ -100,8 +99,18 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         Some(0.0) => "all lines have the same time",
         Some(_) if s.pauses.is_none() => NEEDS_PAUSES,
         Some(_) if s.throughput_pct.is_none() => "the log shows no time besides the pauses",
-        Some(_) if collector::hides_allocation(s.collector) => NEEDS_TABLES,
         Some(_) => "needs two collections with heap sizes in one JVM run",
+    };
+    let no_allocation = match s.no_allocation.filter(|_| s.throughput_pct.is_some()) {
+        Some(NoAllocation::NoTables) => NEEDS_TABLES.to_string(),
+        Some(NoAllocation::FewCycles(number)) => format!(
+            "only {}, at least {MIN_CYCLES} are needed",
+            count(number, "collection")
+        ),
+        Some(NoAllocation::BeforeFirst) => {
+            "too little was allocated after the first collection".to_string()
+        }
+        None => no_rate.to_string(),
     };
     let can_stall = collector::can_stall(s.collector);
     // The tables of ZGC are in whole MB, and count what it takes from the heap for threads.
@@ -153,7 +162,7 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
             or_missing(
                 s.alloc_mb_per_s
                     .map(|rate| format!("{about}{rate:.1} MB/s")),
-                no_rate,
+                &no_allocation,
             ),
         ),
         (

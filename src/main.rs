@@ -96,8 +96,10 @@ struct CheckArgs {
 /// Compare two logs, such as before and after a tuning change
 ///
 /// Prints pause, throughput, full GC and allocation figures of both logs and how they changed, for
-/// ZGC also those of stalls. Lengths that differ by less than 0.1 ms, or pause times that differ by
-/// less than 6 ms per minute, do not count as worse.
+/// ZGC also those of stalls. Lengths that differ by less than 0.1 ms, pause or stall times that
+/// differ by less than 6 ms per minute, and throughput that differs by less than 0.01 percentage
+/// points do not count as worse. The first allocation stalls always do, because they mean that ZGC
+/// found no room.
 /// Exit code 0: compared. 1: --fail-above is given and something is worse or cannot be compared.
 /// 2: the command or a log cannot be read.
 ///
