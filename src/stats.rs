@@ -1,5 +1,6 @@
 //! Numbers computed from a parsed log.
 
+use std::cmp::Ordering;
 use std::collections::HashMap;
 
 use serde::{Serialize, Serializer};
@@ -79,9 +80,9 @@ pub struct Summary {
     /// the throughput. `None` if the log does not have it.
     #[serde(rename = "pacing_total_ms", skip_serializing_if = "Option::is_none")]
     pub pacing_ms: Option<f64>,
-    /// How long the thread that waited longest was slowed down, at least, and which share of the
-    /// time that is, in the run with the largest share. `None` if the log does not tell the threads
-    /// apart, as with JDK 25.
+    /// How long the thread that waited longest was slowed down, at least, and which share of its
+    /// JVM's run time that is, in the run with the largest share. `None` if the log does not tell
+    /// the threads apart, as with JDK 25. The share is also `None` without a run time.
     #[serde(
         rename = "pacing_worst_thread_ms",
         skip_serializing_if = "Option::is_none"
@@ -92,6 +93,9 @@ pub struct Summary {
         skip_serializing_if = "Option::is_none"
     )]
     pub worst_pacing_pct: Option<f64>,
+    /// Which run that is, if there are several.
+    #[serde(skip)]
+    pub worst_pacing_run: Option<u32>,
     /// Collections that ran beside the application, by cause, most frequent first.
     #[serde(
         rename = "collections_by_cause",
@@ -128,8 +132,15 @@ pub enum NoAllocation {
 /// How long threads were slowed down, by what the log can tell.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Pacing {
-    WorstThread { ms: f64, share_pct: f64 },
-    AllThreads { ms: f64, share_pct: Option<f64> },
+    WorstThread {
+        ms: f64,
+        share_pct: Option<f64>,
+        run: Option<u32>,
+    },
+    AllThreads {
+        ms: f64,
+        share_pct: Option<f64>,
+    },
 }
 
 impl Summary {
@@ -156,14 +167,20 @@ impl Summary {
         const LEAST_PCT: f64 = 5.0;
         /// If there is no run time to compare with.
         const LEAST_MS: f64 = 1000.0;
-        if let Some((ms, share_pct)) = self.worst_pacing_ms.zip(self.worst_pacing_pct) {
-            return (share_pct >= LEAST_PCT).then_some(Pacing::WorstThread { ms, share_pct });
+        let is_enough = |ms: f64, share_pct: Option<f64>| {
+            share_pct.map_or(ms >= LEAST_MS, |share| share >= LEAST_PCT)
+        };
+        if let Some(ms) = self.worst_pacing_ms {
+            let share_pct = self.worst_pacing_pct;
+            return is_enough(ms, share_pct).then_some(Pacing::WorstThread {
+                ms,
+                share_pct,
+                run: self.worst_pacing_run,
+            });
         }
         let ms = self.pacing_ms?;
         let share_pct = self.pacing_share_pct();
-        share_pct
-            .map_or(ms >= LEAST_MS, |share| share >= LEAST_PCT)
-            .then_some(Pacing::AllThreads { ms, share_pct })
+        is_enough(ms, share_pct).then_some(Pacing::AllThreads { ms, share_pct })
     }
 
     /// Why pauses or stalls are missing from the numbers, if some are known to be.
@@ -194,10 +211,13 @@ pub fn percentile(sorted: &[f64], p: f64) -> Option<f64> {
 }
 
 pub fn summarize(log: &Log) -> Summary {
-    let worst_pacing = log
-        .worst_pacing
-        .iter()
-        .max_by(|a, b| a.share_pct().total_cmp(&b.share_pct()));
+    let worst_pacing = log.worst_pacing.iter().max_by(|a, b| {
+        // A run without a share is below all others.
+        let by_share = a.share_pct().partial_cmp(&b.share_pct());
+        by_share
+            .unwrap_or(Ordering::Equal)
+            .then(a.ms.total_cmp(&b.ms))
+    });
     let mut durations = Vec::new();
     let mut causes: HashMap<&str, Vec<f64>> = HashMap::new();
     let mut longest: Vec<&Event> = Vec::with_capacity(LONGEST + 1);
@@ -285,7 +305,8 @@ pub fn summarize(log: &Log) -> Summary {
         stall_times: stalls.flatten(),
         pacing_ms: log.pacing_ms,
         worst_pacing_ms: worst_pacing.map(|worst| worst.ms),
-        worst_pacing_pct: worst_pacing.map(WorstPacing::share_pct),
+        worst_pacing_pct: worst_pacing.and_then(WorstPacing::share_pct),
+        worst_pacing_run: worst_pacing.filter(|_| log.runs > 1).map(|worst| worst.run),
         cycles,
         unread_stalls: log.stalls.unread,
         out_of_memory: log.stalls.out_of_memory,

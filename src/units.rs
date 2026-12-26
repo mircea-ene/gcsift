@@ -51,6 +51,12 @@ pub(crate) fn share_of_run_time(percent: f64) -> String {
     }
 }
 
+/// Of the run time of one JVM, if `run` says which of several.
+pub(crate) fn share_of_its_run_time(percent: f64, run: Option<u32>) -> String {
+    let place = run.map_or_else(String::new, |run| format!(" in run {run}"));
+    share_of_run_time(percent) + &place
+}
+
 /// `1 warning`, `2 warnings`
 pub(crate) fn count(n: impl TryInto<u64>, noun: &str) -> String {
     let n = n.try_into().unwrap_or(u64::MAX);

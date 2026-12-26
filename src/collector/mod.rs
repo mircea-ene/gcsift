@@ -6,7 +6,7 @@ mod shenandoah;
 mod zgc;
 
 pub(crate) use generational::{are_nested, join_nested};
-pub(crate) use shenandoah::{announces_stop, is_trigger, is_upgrade, upgrade};
+pub(crate) use shenandoah::{announces_stop, is_request, is_trigger, is_upgrade, upgrade};
 pub(crate) use zgc::{is_cycle_in_order, is_stall, may_become_stall};
 
 use crate::line::{Line, parse_decimal, parse_digits};

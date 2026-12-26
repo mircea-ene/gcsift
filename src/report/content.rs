@@ -7,7 +7,9 @@ use crate::findings::{Finding, Severity};
 use crate::line::format_utc;
 use crate::model::{Clock, Collector, Event, StallTimes, Stalls};
 use crate::stats::{MIN_CYCLES, NO_CAUSE, NoAllocation, Pacing, PauseStats, Summary};
-use crate::units::{count, millis, percent_down, share_of_run_time, size, span};
+use crate::units::{
+    count, millis, percent_down, share_of_its_run_time, share_of_run_time, size, span,
+};
 
 pub(crate) const NEEDS_UPTIME: &str =
     "add the uptime decorator: -Xlog:gc*:file=gc.log:time,uptime,level,tags";
@@ -217,16 +219,15 @@ pub(super) fn summary(s: &Summary) -> Vec<(&'static str, String)> {
         let share = share.map_or_else(String::new, |share| {
             format!(", {}", share_of_run_time(share))
         });
-        let worst =
-            s.worst_pacing_ms
-                .zip(s.worst_pacing_pct)
-                .map_or_else(String::new, |(ms, share)| {
-                    format!(
-                        "; {}, {}, for the thread that waited longest",
-                        millis(ms),
-                        share_of_run_time(share)
-                    )
-                });
+        let worst = s.worst_pacing_ms.map_or_else(String::new, |ms| {
+            let share = s.worst_pacing_pct.map_or_else(String::new, |share| {
+                format!(", {}", share_of_its_run_time(share, s.worst_pacing_run))
+            });
+            format!(
+                "; {}{share}, for the thread that waited longest",
+                millis(ms)
+            )
+        });
         rows.push((
             "Pacing",
             if ms > 0.0 {

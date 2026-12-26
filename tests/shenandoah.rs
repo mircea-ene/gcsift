@@ -807,6 +807,80 @@ fn pacing_is_judged_by_the_worst_thread() {
 }
 
 #[test]
+fn the_wait_of_a_thread_is_measured_against_the_run_time_of_its_jvm() {
+    let limits = no_full_gcs();
+    // JDK 17 logs the last table after the last cycle, however long the JVM goes on.
+    let busy = |ms: u64| paced_threads(&[("main", ms)]);
+    let idle = |until: f64| {
+        format!(
+            "[{until:.3}s][info][safepoint] Safepoint \"Cleanup\", Time since last: 1000 ns, Reaching safepoint: 1000 ns, At safepoint: 1000 ns, Total: 2000 ns\n"
+        )
+    };
+    let text = busy(900) + &idle(300.0);
+    let s = summary(&text);
+    let share = s.worst_pacing_pct.unwrap();
+    assert!((2.9..3.1).contains(&share), "{share}");
+    assert_eq!(findings(&text), []);
+    assert!(!verdicts(&text, &limits).contains("NOTE"));
+    // All places name the same number.
+    let text = busy(900) + &idle(50.0);
+    let share = "18.0% of run time";
+    let f = finding(&text, "Pacing");
+    assert_eq!(f.severity, Severity::Info);
+    assert!(f.evidence.contains(share), "{}", f.evidence);
+    assert!(verdicts(&text, &limits).contains(share));
+    assert!(text_report(&text).contains(share));
+    // Other JVMs do not make it better, and the worst one decides.
+    let runs = [
+        &busy(900),
+        BANNER,
+        &busy(300),
+        BANNER,
+        &busy(900),
+        &idle(300.0),
+    ]
+    .concat();
+    let f = finding(&runs, "Pacing");
+    assert_eq!(f.severity, Severity::Warning);
+    let share = "90.0% of run time in run 1";
+    assert!(f.evidence.contains(share), "{}", f.evidence);
+    assert!(verdicts(&runs, &limits).contains(share));
+    assert!(text_report(&runs).contains(share));
+    // Of the second JVM, the run time counts, although a thread of the first one waited longer.
+    let runs = [&busy(900), &idle(300.0), BANNER, &busy(300)].concat();
+    let f = finding(&runs, "Pacing");
+    let share = "30.0% of run time in run 2 (3.000 s)";
+    assert!(f.evidence.contains(share), "{}", f.evidence);
+    // Without times there is no share.
+    let untimed = |ms: u64| {
+        let text = [BANNER, &busy(ms), BANNER, &busy(1)].concat();
+        let text: String = text
+            .lines()
+            .map(|l| format!("{}\n", l.split_once("s]").unwrap().1))
+            .collect();
+        let log = log(&text);
+        let s = summarize(&log);
+        assert_eq!(s.worst_pacing_pct, None);
+        find(&log, &s)
+    };
+    assert_eq!(untimed(99), []);
+    let found = untimed(900);
+    assert_eq!(found[0].severity, Severity::Info);
+    assert!(!found[0].evidence.contains('%'), "{}", found[0].evidence);
+    assert!(
+        found[0].evidence.contains("9.000 s"),
+        "{}",
+        found[0].evidence
+    );
+    // The same if it is not clear which run a time belongs to.
+    let first = |id: u64, at: f64| format!("[{at:.3}s][info][gc] GC({id}) Pause Full 1.000ms\n");
+    let text = busy(900) + &first(50, 5.0) + &first(10, 12.0) + &idle(20.0);
+    let s = summary(&text);
+    assert_eq!((s.wall_s, s.worst_pacing_pct), (None, None));
+    assert_eq!(s.worst_pacing_ms, Some(9000.0));
+}
+
+#[test]
 fn a_thread_is_followed_by_its_name() {
     let share = |text: &str| summary(text).worst_pacing_pct;
     // New threads in each cycle, more than are followed. One goes on.
@@ -1115,6 +1189,170 @@ fn a_jvm_killed_in_a_stop_fails_without_start_lines() {
     assert!(!check(&summarize(&log(first)), &limits)[0].pass);
 }
 
+/// Lines of a JVM that started `start_s` seconds after 08:00, with the decorators of `style`.
+fn decorated(style: &str, start_s: f64, lines: &[(f64, &str)]) -> String {
+    let lines = lines.iter().map(|&(at, msg)| {
+        let wall = start_s + at;
+        let (minute, second) = ((wall / 60.0) as u32, wall % 60.0);
+        let wall = format!("[2026-12-26T08:{minute:02}:{second:06.3}+0200]");
+        let decorators = match style {
+            "none" => String::new(),
+            "uptime" => format!("[{at:.3}s] "),
+            "time" => format!("{wall} "),
+            "both" => format!("{wall}[{at:.3}s] "),
+            _ => format!("[{at:.3}s][info][gc] "),
+        };
+        format!("{decorators}{msg}\n")
+    });
+    lines.collect()
+}
+
+const STYLES: [&str; 5] = ["none", "uptime", "time", "both", "tags"];
+
+const FIRST_STOP: [(f64, &str); 3] = [
+    (0.006, "Using Shenandoah"),
+    (0.062, "Cancelling GC: Allocation Failure"),
+    (0.063, "Trigger: Handle Allocation Failure"),
+];
+
+const HEALTHY_START: [(f64, &str); 6] = [
+    (0.005, "Using Shenandoah"),
+    (
+        1.0,
+        "Trigger: Learning 1 of 5. Free (24M) is below initial threshold (25M)",
+    ),
+    (1.001, "GC(0) Concurrent reset 0.100ms"),
+    (1.002, "GC(0) Pause Init Mark (unload classes) 0.100ms"),
+    (1.005, "GC(0) Pause Final Mark (unload classes) 0.100ms"),
+    (1.006, "GC(0) Concurrent cleanup 60M->20M(256M) 0.100ms"),
+];
+
+fn unfinished_pauses(log: &Log) -> u64 {
+    log.unfinished.iter().map(|u| u.count).sum()
+}
+
+/// The same files one after another in one file, and each in its own.
+#[track_caller]
+fn unfinished_in(texts: &[String]) -> [u64; 2] {
+    static COUNT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let number = COUNT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let name = format!("gcsift-first-{}-{number}", std::process::id());
+    let dir = std::env::temp_dir().join(name);
+    fs::create_dir_all(&dir).unwrap();
+    let files: Vec<PathBuf> = (0..texts.len())
+        .map(|n| dir.join(format!("{n}.log")))
+        .collect();
+    for (file, text) in files.iter().zip(texts) {
+        fs::write(file, text).unwrap();
+    }
+    let apart = parse_files(&files).unwrap();
+    fs::remove_dir_all(&dir).unwrap();
+    [&log(&texts.concat()), &apart].map(unfinished_pauses)
+}
+
+#[test]
+fn a_jvm_killed_in_its_first_gc_is_not_forgotten() {
+    for style in STYLES {
+        let killed = |start_s: f64| decorated(style, start_s, &FIRST_STOP);
+        let healthy = |style: &str, start_s: f64| decorated(style, start_s, &HEALTHY_START);
+        assert_eq!(unfinished_in(&[killed(0.0)]), [1, 1], "{style}");
+        for next in STYLES {
+            let texts = [killed(0.0), healthy(next, 30.0)];
+            assert_eq!(unfinished_in(&texts), [1, 1], "{style}, then {next}");
+            let texts = [healthy(next, 0.0), killed(30.0), healthy(next, 60.0)];
+            assert_eq!(unfinished_in(&texts), [1, 1], "{style}, amid {next}");
+            let texts = [healthy(next, 0.0), killed(30.0)];
+            assert_eq!(unfinished_in(&texts), [1, 1], "{style}, after {next}");
+        }
+        // A crash loop.
+        let texts = [
+            killed(0.0),
+            killed(10.0),
+            killed(20.0),
+            healthy(style, 30.0),
+        ];
+        assert_eq!(unfinished_in(&texts), [3, 3], "{style}");
+        // The start of the next JVM took longer than the whole life of this one, and its first GC
+        // has the same id.
+        let slow = [
+            (0.090, "Using Shenandoah"),
+            (0.140, "Trigger: Handle Allocation Failure"),
+            (
+                0.150,
+                "GC(0) Pause Degenerated GC (Outside of Cycle) 250M->50M(256M) 9.000ms",
+            ),
+        ];
+        let texts = [killed(0.0), decorated(style, 10.0, &slow)];
+        assert_eq!(unfinished_in(&texts), [1, 1], "{style}");
+        // It ends with the only GC that it announced.
+        let texts = [killed(0.0) + &decorated(style, 0.0, &slow[2..])];
+        assert_eq!(unfinished_in(&texts), [0, 0], "{style}");
+        // A forecast stops nothing.
+        let texts = [
+            decorated(style, 0.0, &HEALTHY_START[..2]),
+            healthy(style, 30.0),
+        ];
+        assert_eq!(unfinished_in(&texts), [0, 0], "{style}");
+    }
+}
+
+#[test]
+fn a_jvm_killed_in_its_first_gc_does_not_hide_another_collector() {
+    for style in STYLES {
+        let next = decorated(
+            style,
+            30.0,
+            &[
+                (0.005, "Using G1"),
+                (
+                    1.0,
+                    "GC(0) Pause Young (Normal) (G1 Evacuation Pause) 23M->3M(128M) 1.000ms",
+                ),
+            ],
+        );
+        let text = decorated(style, 0.0, &FIRST_STOP) + &next;
+        let error = parse(text.as_bytes()).unwrap_err().to_string();
+        assert!(error.contains("Shenandoah and G1"), "{style}: {error}");
+    }
+}
+
+#[test]
+fn a_stop_before_the_collector_is_known_is_counted() {
+    // The end of a JVM whose first lines are gone, and another one.
+    for style in STYLES {
+        let end = [
+            (100.0, "GC(40) Concurrent marking 3.000ms"),
+            (100.001, "Trigger: Handle Allocation Failure"),
+        ];
+        let texts = [
+            decorated(style, 0.0, &end),
+            decorated(style, 200.0, &HEALTHY_START),
+        ];
+        assert_eq!(unfinished_in(&texts), [1, 1], "{style}");
+    }
+}
+
+#[test]
+fn a_second_trigger_is_a_second_stop() {
+    let trigger = "Trigger: Handle Allocation Failure";
+    let end = "GC(1) Pause Degenerated GC (Outside of Cycle) 250M->50M(256M) 9.000ms";
+    let stops = [(2.0, trigger), (9.0, trigger), (9.009, end)];
+    for style in STYLES {
+        let text = |lines: &[(f64, &str)]| {
+            decorated(style, 0.0, &HEALTHY_START) + &decorated(style, 0.0, lines)
+        };
+        assert_eq!(unfinished_pauses(&log(&text(&stops))), 1, "{style}");
+        // At the same time, too: a JVM logs only one before its pause.
+        let twice = text(&[(9.0, trigger), (9.001, trigger), (9.010, end)]);
+        assert_eq!(unfinished_pauses(&log(&twice)), 1, "{style}");
+    }
+    // Two JVMs that had run for the same time.
+    let text = decorated("both", 0.0, &HEALTHY_START)
+        + &decorated("both", 0.0, &stops[1..2])
+        + &decorated("both", 3.0, &stops[1..]);
+    assert_eq!(unfinished_pauses(&log(&text)), 1);
+}
+
 #[test]
 fn a_file_that_ends_in_a_stop_fails_when_another_follows() {
     let dir = std::env::temp_dir().join(format!("gcsift-stop-{}", std::process::id()));
@@ -1144,6 +1382,9 @@ fn what_does_not_prove_a_stop_does_not_fail() {
     assert!(shenandoah(&text).unfinished.is_empty());
     let printed = "[60.000s][info][app] Trigger: Handle Allocation Failure\n";
     assert!(shenandoah(&(healthy(20) + printed)).unfinished.is_empty());
+    // Without tags in a log with tags, it is an application's, and so is its clock.
+    let log = shenandoah(&(healthy(20) + "[5.000s] Trigger: Handle Allocation Failure\n"));
+    assert_eq!((log.runs, log.unfinished.len()), (1, 0));
 }
 
 #[test]
@@ -1241,8 +1482,9 @@ fn a_stop_is_only_ended_by_its_own_pause() {
     let trigger = "[1.001s][info][gc] Trigger: Handle Allocation Failure\n";
     let end = "[1.012s][info][gc] GC(3) Pause Degenerated GC (Mark) 250M->50M(256M) 9.0ms\n";
     let unfinished = |text: String| shenandoah(&text).unfinished.len();
-    // Two threads can log one stop.
-    assert_eq!(unfinished([trigger, trigger, end].concat()), 0);
+    assert_eq!(unfinished([trigger, end].concat()), 0);
+    // Each line twice, as from two copies of a log.
+    assert_eq!(unfinished([trigger, trigger, end, end].concat()), 0);
     // A busy machine, on which it starts late.
     let late = end.replace("1.012s", "1.900s");
     assert_eq!(unfinished([trigger, &late].concat()), 0);
@@ -1250,6 +1492,113 @@ fn a_stop_is_only_ended_by_its_own_pause() {
     let full = "[5.000s][info][gc] GC(3) Pause Full 109M->53M(300M) 13.685ms\n";
     let early = "[0.500s][info][gc] GC(0) Pause Init Mark (unload classes) 0.1ms\n";
     assert_eq!(unfinished([trigger, early, full].concat()), 1);
+}
+
+#[test]
+fn a_collection_that_was_asked_for_does_not_end_the_stop_of_another_jvm() {
+    for style in STYLES {
+        for request in [
+            "Explicit GC request (System.gc())",
+            "GC request (System.gc())",
+        ] {
+            let request = format!("Trigger: {request}");
+            let lines = [
+                (2.0, "Trigger: Handle Allocation Failure"),
+                (9.0, &request),
+                (9.020, "GC(1) Pause Full 109M->53M(300M) 13.685ms"),
+            ];
+            let text = |lines: &[(f64, &str)]| {
+                decorated(style, 0.0, &HEALTHY_START) + &decorated(style, 0.0, lines)
+            };
+            assert_eq!(unfinished_pauses(&log(&text(&lines))), 1, "{style}");
+            assert_eq!(unfinished_pauses(&log(&text(&lines[1..]))), 0, "{style}");
+        }
+        // A forecast comes from another thread of the same JVM, which stops for longer than usual.
+        let lines = [
+            (2.0, "Trigger (Young): Handle Allocation Failure"),
+            (
+                2.001,
+                "Trigger (Young): Free (0B) is below minimum threshold (26214K)",
+            ),
+            (
+                2.500,
+                "GC(1) Pause Degenerated GC (Young) (Mark) 250M->50M(256M) 9.000ms",
+            ),
+        ];
+        let text = decorated(style, 0.0, &HEALTHY_START) + &decorated(style, 0.0, &lines);
+        assert_eq!(unfinished_pauses(&log(&text)), 0, "{style}");
+    }
+}
+
+#[test]
+fn a_restart_without_start_lines_does_not_end_the_pause_before_it() {
+    let killed = [(0.005, "Using Shenandoah"), (2.0, "GC(0) Pause Full")];
+    let next = [
+        (0.005, "Using Shenandoah"),
+        (2.5, "GC(0) Pause Full 109M->53M(300M) 13.685ms"),
+    ];
+    for style in &STYLES[1..] {
+        let texts = [
+            decorated(style, 0.0, &killed),
+            decorated(style, 30.0, &next),
+        ];
+        assert_eq!(unfinished_in(&texts), [1, 1], "{style}");
+    }
+    // The banner of another JVM in a mixed log changes nothing for the pause around it.
+    let around = decorated("tags", 0.0, &killed)
+        + BANNER
+        + &decorated(
+            "tags",
+            0.0,
+            &[(2.014, "GC(0) Pause Full 109M->53M(300M) 13.685ms")],
+        );
+    assert_eq!(unfinished_pauses(&log(&around)), 0);
+}
+
+#[test]
+fn pauses_with_one_id_find_their_own_ends() {
+    // Two JVMs in one file, where the pause that started last ends last.
+    let first = [
+        (2.942, "GC(3) Pause Full"),
+        (2.955, "GC(3) Pause Full 52M->30M(494M) 13.000ms"),
+    ];
+    let second = [
+        (0.682, "GC(3) Pause Full"),
+        (0.695, "GC(3) Pause Full 97M->6M(494M) 13.000ms"),
+    ];
+    for style in ["both", "tags"] {
+        let text = [
+            decorated(style, 0.0, &HEALTHY_START),
+            decorated(style, 0.0, &first[..1]),
+            decorated(style, 2.264, &second[..1]),
+            decorated(style, 0.0, &first[1..]),
+            decorated(style, 2.264, &second[1..]),
+        ];
+        assert_eq!(unfinished_pauses(&log(&text.concat())), 0, "{style}");
+    }
+}
+
+#[test]
+fn stops_at_the_same_time_find_their_own_ends() {
+    let text = decorated("time", 0.0, &HEALTHY_START)
+        + &decorated(
+            "time",
+            0.0,
+            &[
+                (2.891, "Trigger: Handle Allocation Failure"),
+                (2.914, "Trigger: Handle Allocation Failure"),
+                (
+                    2.915,
+                    "GC(5) Pause Degenerated GC (Mark) 284M->193M(300M) 23.347ms",
+                ),
+                // Its lower id looks like a restart.
+                (
+                    2.931,
+                    "GC(1) Pause Degenerated GC (Mark) 285M->175M(300M) 17.206ms",
+                ),
+            ],
+        );
+    assert_eq!(unfinished_pauses(&log(&text)), 0);
 }
 
 #[test]

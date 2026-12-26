@@ -10,7 +10,9 @@ use crate::model::{
 };
 use crate::room::{Basis, Limit, OldRemainder, SmallHeap, old_generations, small_heaps};
 use crate::stats::{Pacing, Summary};
-use crate::units::{count, millis, percent_down, share_of_run_time, size, span};
+use crate::units::{
+    count, millis, percent_down, share_of_its_run_time, share_of_run_time, size, span,
+};
 
 const MIN_THROUGHPUT_PCT: f64 = 95.0;
 /// Of the heap or the old generation, after a full GC.
@@ -1269,20 +1271,20 @@ fn pacing(s: &Summary) -> Option<Finding> {
     /// threads of a busy application can have waited for a moment each without any harm.
     const LARGE_PCT: f64 = 25.0;
     let (severity, evidence) = match s.notable_pacing()? {
-        Pacing::WorstThread { ms, share_pct } => {
+        Pacing::WorstThread { ms, share_pct, run } => {
             let sum = s.pacing_ms.map_or_else(String::new, |ms| {
                 format!(", all threads together at least {}", millis(ms))
             });
-            let severity = if share_pct >= LARGE_PCT {
+            let severity = if share_pct.is_some_and(|share| share >= LARGE_PCT) {
                 Severity::Warning
             } else {
                 Severity::Info
             };
-            let evidence = format!(
-                "The thread that waited longest lost {} ({}){sum}.",
-                share_of_run_time(share_pct),
-                millis(ms)
+            let lost = share_pct.map_or_else(
+                || millis(ms),
+                |share| format!("{} ({})", share_of_its_run_time(share, run), millis(ms)),
             );
+            let evidence = format!("The thread that waited longest lost {lost}{sum}.");
             (severity, evidence)
         }
         Pacing::AllThreads { ms, share_pct } => {

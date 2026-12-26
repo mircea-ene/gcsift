@@ -92,7 +92,8 @@ struct Reader {
     settled_events: usize,
     /// An untagged `Using G1` that waits for the next GC line to show whose it is.
     held_banner: Option<String>,
-    /// The untagged line after it that says why the first collection starts.
+    /// The untagged line after it that says why the first collection starts. Never one that
+    /// announces a stop, which shows at once that the banner is the JVM's.
     held_trigger: Option<String>,
     saw_text: bool,
     /// Whether an event has uptime, and whether one has only a date.
@@ -132,6 +133,11 @@ struct OpenPause {
     /// The clocks of the line that showed it.
     uptime: Option<f64>,
     wall: Option<f64>,
+    /// Whether a banner came since. The same uptime can then be that of another JVM.
+    is_before_banner: bool,
+    /// Whether the JVM that writes here started a collection that somebody asked for, which it does
+    /// not do while it waits for this pause.
+    is_passed: bool,
     evacuation_failed: bool,
     /// Whether it is a degenerated GC that went on as a full GC.
     upgraded: bool,
@@ -146,21 +152,39 @@ impl OpenPause {
     /// mixed log, lines of another JVM can look like a restart in between. After a real one, the
     /// same GC id is that of another pause.
     fn is_within(&self, l: &Line) -> bool {
+        let has_uptime = self.uptime.and(l.uptime).is_some() && !self.is_before_banner;
+        (has_uptime || self.wall.and(l.wall).is_some()) && self.can_end_at(l)
+    }
+
+    /// Whether no clock shows that this line ends a pause that began at another time.
+    fn can_end_at(&self, l: &Line) -> bool {
         let ms = collector::pause_ms(l.msg).unwrap_or(0.0);
+        self.shared_clocks(l)
+            .all(|(at, end)| at <= end && at >= end - ms / 1000.0 - MAX_TRIGGER_S)
+    }
+
+    /// How far this was logged from the start of the pause of this line.
+    fn distance_s(&self, l: &Line) -> f64 {
+        let ms = collector::pause_ms(l.msg).unwrap_or(0.0);
+        self.shared_clocks(l)
+            .map(|(at, end)| (end - ms / 1000.0 - at).abs())
+            .fold(0.0, f64::max)
+    }
+
+    /// The times of this pause and of the line, for each clock that both have.
+    fn shared_clocks(&self, l: &Line) -> impl Iterator<Item = (f64, f64)> {
         let clocks = [(self.uptime, l.uptime), (self.wall, l.wall)];
-        let mut both = clocks.into_iter().filter_map(|(a, b)| a.zip(b)).peekable();
-        both.peek().is_some()
-            && both.all(|(at, end)| at <= end && at >= end - ms / 1000.0 - MAX_TRIGGER_S)
+        clocks.into_iter().filter_map(|(a, b)| a.zip(b))
     }
 
     /// Whether this can be the pause that goes on as a full GC at this line, which does not tell when
-    /// it began. The uptime of a pause before a restart is higher, by chance the same, or taken
-    /// away by the banner.
+    /// it began. The uptime of a pause before a restart is higher, or by chance the same.
     fn can_go_on_at(&self, l: &Line, run: u32) -> bool {
         const MAX_S: f64 = 1.0;
         const MAX_DIFFERENCE_S: f64 = 0.05;
         let between = |from: Option<f64>, to: Option<f64>| Some(to? - from?);
-        let Some(uptime_s) = between(self.uptime, l.uptime) else {
+        let uptime = self.uptime.filter(|_| !self.is_before_banner);
+        let Some(uptime_s) = between(uptime, l.uptime) else {
             return self.run == run;
         };
         // In another JVM, the two clocks are apart by something else.
@@ -298,7 +322,11 @@ impl Reader {
         if collector::from_banner(l.msg).is_some() {
             return self.maybe_banner(raw, l);
         }
-        if self.held_banner.is_some() && l.tags.is_none() && collector::is_trigger(l.msg) {
+        if self.held_banner.is_some()
+            && l.tags.is_none()
+            && collector::is_trigger(l.msg)
+            && !collector::announces_stop(l.msg)
+        {
             self.held_trigger = Some(raw.to_string());
         }
         let safepoint = parse_safepoint(l);
@@ -388,7 +416,12 @@ impl Reader {
         let is_jvms = l.has_gc_tag() || (l.tags.is_none() && self.run.tagged != Some(true));
         if let Some(found) = collector::from_event(l).filter(|_| is_jvms) {
             self.found_collector(found)?;
-        } else if self.collector.is_none() {
+        }
+        // Stalls and triggers have no GC id, so an application can print something like them.
+        if l.gc_id.is_some() || is_jvms {
+            self.track_stop(l);
+        }
+        if self.collector.is_none() {
             let is_event = if l.gc_id.is_some() {
                 collector::looks_timed(l.msg)
             } else {
@@ -396,11 +429,9 @@ impl Reader {
             };
             return Ok(is_event && self.hold(raw, l, is_open_around));
         }
-        // Stalls have no GC id, so an application can print something like them.
         if l.gc_id.is_none() && !is_jvms {
             return Ok(false);
         }
-        self.track_stop(l);
         let known = self.log.events.len();
         let is_nested = self.event_line(l, is_open_around);
         if ended.is_some_and(|p| p.upgraded)
@@ -451,16 +482,12 @@ impl Reader {
             }
         } else if collector::announces_stop(l.msg) {
             self.log.may_have_gc = true;
-            let run = self.log.runs;
-            // Two threads can log the same one. In a mixed log, another JVM has another uptime.
-            let is_known = |p: &OpenPause| {
-                p.name == ANNOUNCED_STOP
-                    && p.run == run
-                    && (p.uptime.zip(l.uptime))
-                        .is_none_or(|(at, now)| (now - at).abs() <= MAX_TRIGGER_S)
-            };
-            if !self.open_pause.as_ref().is_some_and(is_known) {
-                self.start_pause(l, u64::MAX, ANNOUNCED_STOP, false);
+            // A JVM logs one, and then its pause comes. So a second one is that of another JVM, even
+            // if it is logged at the same time.
+            self.start_pause(l, u64::MAX, ANNOUNCED_STOP, false);
+        } else if collector::is_request(l.msg) {
+            for pause in self.abandoned.iter_mut().chain(&mut self.open_pause) {
+                pause.is_passed = true;
             }
         }
     }
@@ -499,10 +526,13 @@ impl Reader {
             .chain(&mut self.open_pause)
             .filter(|p| p.name == ANNOUNCED_STOP)
             .collect();
-        let found = announced
-            .iter()
-            .rposition(|p| p.is_within(l))
-            .or_else(|| announced.iter().rposition(|p| p.run == run));
+        // With two at once, the nearest is most likely its own.
+        let nearest = (announced.iter().enumerate())
+            .filter(|(_, p)| p.is_within(l))
+            .min_by(|(_, a), (_, b)| a.distance_s(l).total_cmp(&b.distance_s(l)))
+            .map(|(at, _)| at);
+        let found =
+            nearest.or_else(|| announced.iter().rposition(|p| p.run == run && !p.is_passed));
         let Some(pause) = found.and_then(|at| announced.get_mut(at)) else {
             return false;
         };
@@ -534,16 +564,26 @@ impl Reader {
             if !was_announced {
                 self.start_pause(l, gc_id, name, is_partial);
             }
-        } else if self.open_pause.as_ref().is_some_and(|p| p.is(gc_id, name)) {
-            return self.open_pause.take().map(|p| p.end(false));
-        } else if let Some(at) = self.abandoned.iter().rposition(|p| {
-            p.is(gc_id, name)
-                && (p.run == self.log.runs || name != DEGENERATED_GC || p.is_within(l))
-        }) {
-            return self.abandoned.remove(at).map(|p| p.end(true));
-        } else {
-            self.abandon_open_pause();
+            return None;
         }
+        // Two JVMs that log to one file can pause under the same id. The clocks tell them apart.
+        let is_its = |p: &OpenPause| p.is(gc_id, name);
+        let sure = (self.abandoned.iter()).rposition(|p| is_its(p) && p.is_within(l));
+        let is_open = |p: &OpenPause| is_its(p) && (sure.is_none() || p.can_end_at(l));
+        if self.open_pause.as_ref().is_some_and(is_open) {
+            return self.open_pause.take().map(|p| p.end(false));
+        }
+        let run = self.log.runs;
+        let found = sure.or_else(|| {
+            self.abandoned.iter().rposition(|p| {
+                // After a restart, a JVM that logs no starts can end a pause with the same GC id.
+                is_its(p) && (p.run == run || (name != DEGENERATED_GC && p.can_end_at(l)))
+            })
+        });
+        if let Some(at) = found {
+            return self.abandoned.remove(at).map(|p| p.end(true));
+        }
+        self.abandon_open_pause();
         None
     }
 
@@ -564,6 +604,8 @@ impl Reader {
                 name,
                 uptime: l.uptime,
                 wall: l.wall,
+                is_before_banner: false,
+                is_passed: false,
                 evacuation_failed: false,
                 upgraded: false,
             });
@@ -659,12 +701,19 @@ impl Reader {
     }
 
     /// Whether the line is the JVM's, so that its clock counts. Without tags, only GC ids,
-    /// safepoints, stalls and the `Heap` line at exit can be told from application output.
+    /// safepoints, stalls, the `Heap` line at exit and the trigger of a stop right after the banner can
+    /// be told from application output.
     fn is_jvm_line(&self, l: &Line, is_safepoint: bool) -> bool {
         let untagged = self.run.tagged == Some(false)
             || (self.held_banner.is_some() && l.tags.is_none() && l.has_clock());
         let is_known = is_safepoint || l.msg == "Heap" || collector::is_stall(l.msg);
-        l.gc_id.is_some() || l.has_gc_tag() || (untagged && is_known)
+        l.gc_id.is_some()
+            || l.has_gc_tag()
+            || (untagged && is_known)
+            // After a banner, the two prove each other.
+            || (self.held_banner.is_some()
+                && l.tags.is_none()
+                && collector::announces_stop(l.msg))
     }
 
     /// Handles a line reading `Using G1`, which an application may print too.
@@ -720,7 +769,7 @@ impl Reader {
         }
         // The uptime of this JVM can be the same by chance, above all if it fails like the last.
         for pause in &mut self.abandoned {
-            pause.uptime = None;
+            pause.is_before_banner = true;
         }
         self.track_run(l);
         self.run.starts_here();
@@ -869,6 +918,9 @@ impl Reader {
             if self.returns > 0 {
                 self.log.times_unclear = true;
                 self.log.wall_s = None;
+                for worst in &mut self.log.worst_pacing {
+                    worst.run_s = None;
+                }
                 self.log.warnings.push(
                     "A collection goes on where an earlier JVM run stopped, so the order of the \
                      runs is not clear and run time is not known. Several JVMs may write to this \
@@ -955,8 +1007,12 @@ impl Reader {
                 }
             }
             if let Some(span) = run.span {
-                let first = span.first.min(start.max(0.0));
-                *self.log.wall_s.get_or_insert(0.0) += span.last - first;
+                let run_s = span.last - span.first.min(start.max(0.0));
+                *self.log.wall_s.get_or_insert(0.0) += run_s;
+                let mut worst = self.log.worst_pacing.iter_mut();
+                if let Some(worst) = worst.find(|worst| worst.run == number) {
+                    worst.run_s = Some(run_s);
+                }
             }
         }
         headless.add_to(&mut self.log.warnings, |n| {

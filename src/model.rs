@@ -120,17 +120,17 @@ pub struct LargeObject {
 pub struct WorstPacing {
     pub run: u32,
     pub ms: f64,
-    /// The time that was looked at.
+    /// The time that the log looks at, which ends with the last collection.
     pub period_ms: f64,
+    /// The run time of its JVM. `None` if the log does not tell.
+    pub run_s: Option<f64>,
 }
 
 impl WorstPacing {
-    pub fn share_pct(&self) -> f64 {
-        if self.period_ms > 0.0 {
-            (self.ms / self.period_ms * 100.0).min(100.0)
-        } else {
-            0.0
-        }
+    /// The share of its JVM's run time. A log that begins late can look at more time than it covers.
+    pub fn share_pct(&self) -> Option<f64> {
+        let run_ms = (self.run_s? * 1000.0).max(self.period_ms);
+        (run_ms > 0.0).then(|| (self.ms / run_ms * 100.0).min(100.0))
     }
 }
 

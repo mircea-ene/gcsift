@@ -5,7 +5,7 @@ use std::borrow::Cow;
 use crate::collector::{can_stall, has_full_gcs, hides_stalls};
 use crate::report::NEEDS_UPTIME;
 use crate::stats::{Pacing, Summary};
-use crate::units::{count, millis, percent_down, share_of_run_time};
+use crate::units::{count, millis, percent_down, share_of_its_run_time, share_of_run_time};
 
 const MAX_PAUSE: &str = "max pause";
 const P99_PAUSE: &str = "P99 pause";
@@ -113,14 +113,18 @@ pub fn check(s: &Summary, l: &Limits) -> Vec<Verdict> {
     });
     let pacing = s.notable_pacing().map(|pacing| {
         let (ms, whose, share) = match pacing {
-            Pacing::WorstThread { ms, share_pct } => {
-                (ms, "for the thread that waited longest", Some(share_pct))
-            }
-            Pacing::AllThreads { ms, share_pct } => (ms, "added up over all threads", share_pct),
+            Pacing::WorstThread { ms, share_pct, run } => (
+                ms,
+                "for the thread that waited longest",
+                share_pct.map(|share| share_of_its_run_time(share, run)),
+            ),
+            Pacing::AllThreads { ms, share_pct } => (
+                ms,
+                "added up over all threads",
+                share_pct.map(share_of_run_time),
+            ),
         };
-        let share = share.map_or_else(String::new, |share| {
-            format!(" ({})", share_of_run_time(share))
-        });
+        let share = share.map_or_else(String::new, |share| format!(" ({share})"));
         Verdict {
             name: PACING,
             limit: None,

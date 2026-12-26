@@ -80,6 +80,13 @@ pub(crate) fn announces_stop(msg: &str) -> bool {
     split_trigger(msg) == Some(ALLOCATION_FAILURE)
 }
 
+/// Whether this says that a collection starts now that somebody asked for. The thread that logs it
+/// is the one that announces stops, and it finishes one collection before the next. That is not so
+/// for forecasts.
+pub(crate) fn is_request(msg: &str) -> bool {
+    split_trigger(msg).is_some_and(|why| why != ALLOCATION_FAILURE && Cause::of(why).is_need)
+}
+
 /// Why a collection started.
 #[derive(Clone)]
 struct Cause {
@@ -312,8 +319,9 @@ struct Threads {
 impl Threads {
     /// Reads a row such as `   15 of    28 ms ( 51.9%): Thread-0`.
     fn row(&mut self, msg: &str, out: &mut Log) {
-        /// How many threads are followed. An application can have new ones in each cycle, and those
-        /// that waited longest are kept.
+        /// How many threads are followed. An application can have new ones in each cycle, so now and
+        /// then only those are kept that waited longest until then. One table can have twice as many,
+        /// and the rows after that are not read, so the worst thread can be missed.
         const MAX_THREADS: usize = 4096;
         let Some(table) = &mut self.table else {
             return;
@@ -353,6 +361,7 @@ impl Threads {
             run: out.runs,
             ms: self.worst_ms,
             period_ms: self.period_ms,
+            run_s: None,
         };
         match out.worst_pacing.last_mut() {
             Some(known) if known.run == worst.run => *known = worst,
