@@ -76,7 +76,7 @@ fn output_never_replaces_an_input() {
     let same = dir.path().join("sub/../gc.log");
     let other = fixture("g1_basic.log");
     for output in [&log, &same] {
-        let (code, out, err) = report(&[&other, &log, Path::new("-o"), output]);
+        let (code, out, err) = report(&[other.as_path(), &log, Path::new("-o"), output]);
         assert_eq!((code, out.as_str()), (2, ""));
         assert!(err.contains("gc.log"), "{err}");
     }
@@ -93,7 +93,7 @@ fn output_never_replaces_a_hard_link_of_an_input() {
     let (log, link) = (dir.path().join("gc.log"), dir.path().join("link.log"));
     fs::copy(fixture("g1.log"), &log).unwrap();
     fs::hard_link(&log, &link).unwrap();
-    let (code, _, err) = report(&[&log, Path::new("-o"), &link]);
+    let (code, _, err) = report(&[log.as_path(), Path::new("-o"), &link]);
     assert_eq!(code, 2);
     assert!(err.contains("link.log"), "{err}");
     assert_eq!(
@@ -484,10 +484,12 @@ fn compare_warns_about_each_file() {
 fn compare_names_the_file_it_cannot_read() {
     let dir = tempfile::tempdir().unwrap();
     let good = fixture("g1.log");
-    let bad = write_log(dir.path(), "bad\u{1b}.log", "hello\n");
+    // Windows allows no control characters in names, but others that can garble a terminal.
+    let unprintable = if cfg!(windows) { '\u{202e}' } else { '\u{1b}' };
+    let bad = write_log(dir.path(), &format!("bad{unprintable}.log"), "hello\n");
     let (code, out, err) = compare(&good, &bad, &[]);
     assert_eq!((code, out.as_str()), (2, ""));
-    assert!(err.contains("bad") && !err.contains('\u{1b}'), "{err:?}");
+    assert!(err.contains("bad") && !err.contains(unprintable), "{err:?}");
     let (code, _, err) = compare(Path::new("no-such.log"), &good, &[]);
     assert_eq!(code, 2);
     assert_eq!(err.matches("no-such.log").count(), 1, "{err}");
