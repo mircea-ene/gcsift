@@ -125,6 +125,8 @@ pub(crate) struct Run {
     /// Whether this JVM prints GC tags. `None` until its banner or first line with a GC id.
     pub tagged: Option<bool>,
     newest_id: Option<u64>,
+    /// Whether it had several ids. A single one may be that of an old cycle.
+    has_several_ids: bool,
     /// The older id of the latest line, if that line did not have the newest id.
     older_id: Option<u64>,
     /// Lines after the last one that is surely of this run. Used only without uptime.
@@ -169,6 +171,8 @@ pub(crate) struct Gap {
     pub file: String,
     pub from: u64,
     pub to: u64,
+    /// Whether the clocks show that the same JVM wrote both.
+    pub is_one_jvm: bool,
 }
 
 /// Wall times that may belong to this run or, if the JVM has restarted, to the next one.
@@ -253,14 +257,25 @@ impl Run {
     }
 
     /// Notes a GC id. Ids rise by one, so a jump between two files means that lines are missing.
-    pub fn note_id(&mut self, id: u64) -> Option<Gap> {
+    pub fn note_id(&mut self, id: u64, l: &Line) -> Option<Gap> {
         if self.newest_id.is_some_and(|newest| id <= newest) {
             return None;
         }
         let from = self.newest_id.replace(id);
-        let file = self.file.take()?.name;
-        let from = from.filter(|newest| id > newest + 1)?;
-        Some(Gap { file, from, to: id })
+        let is_newest_known = !self.headless || self.has_several_ids;
+        self.has_several_ids |= from.is_some();
+        let FileStart { name, before, .. } = self.file.take()?;
+        let from = from.filter(|newest| id - newest > 1)?;
+        let start = |wall: Option<f64>, uptime: Option<f64>| Some(wall? - uptime?);
+        let last = |span: Option<Span>| span.map(|span| span.last);
+        let starts = start(last(before.wall), last(before.uptime)).zip(start(l.wall, l.uptime));
+        Some(Gap {
+            file: name,
+            from,
+            to: id,
+            is_one_jvm: is_newest_known
+                && starts.is_some_and(|(a, b)| (a - b).abs() < MAX_START_STEP_S),
+        })
     }
 
     fn has_uptime(&self, l: &Line) -> bool {

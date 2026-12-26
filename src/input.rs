@@ -147,7 +147,10 @@ fn order_by_wall(excerpts: &[Excerpt]) -> Vec<usize> {
         .iter()
         .filter_map(|e| Some((e.at, e.wall?)))
         .collect();
-    spans.sort_by(|(_, a), (_, b)| a.first.total_cmp(&b.first));
+    spans.sort_by(|(_, a), (_, b)| {
+        let by_first = a.first.total_cmp(&b.first);
+        by_first.then(a.last.total_cmp(&b.last))
+    });
     let is_backward = |s: &Span| s.last < s.first - MAX_JITTER_S;
     let overlap = |pair: &[(usize, Span)]| pair[1].1.first < pair[0].1.last - MAX_JITTER_S;
     if spans.iter().any(|(_, s)| is_backward(s)) || spans.windows(2).any(overlap) {
@@ -255,6 +258,11 @@ fn rotation_numbers(files: &[Input]) -> Option<Vec<u64>> {
     // Exactly one file is the current one, and all others are numbered.
     let is_ring = numbers.iter().filter(|n| n.is_none()).count() == 1;
     is_ring.then(|| numbers.iter().map(|n| n.unwrap_or(next)).collect())
+}
+
+/// Whether the numbers of a rotated set show that one of its files is not there.
+pub(crate) fn lacks_a_number(files: &[Input]) -> bool {
+    rotation_numbers(files).is_some_and(|all| all.iter().any(|&n| n > 0 && !all.contains(&(n - 1))))
 }
 
 /// What a look at both ends of a file shows of its place among others.

@@ -54,6 +54,8 @@ pub struct Summary {
     pub times_unclear: bool,
     #[serde(skip)]
     pub cut_off: bool,
+    #[serde(skip)]
+    pub missing_file: bool,
     pub full_gcs: usize,
     /// Only for Shenandoah.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -195,6 +197,8 @@ impl Summary {
             Some("the log has a pause that could not be read".into())
         } else if self.unread_stalls > 0 {
             Some("the log has a stall that could not be read".into())
+        } else if self.missing_file {
+            Some("a file of the log is missing".into())
         } else {
             self.cut_off.then(|| "the log is cut off".into())
         }
@@ -288,6 +292,7 @@ pub fn summarize(log: &Log) -> Summary {
         mixed: log.mixed,
         times_unclear: log.times_unclear,
         cut_off: log.cut_off,
+        missing_file: log.missing_file,
         full_gcs,
         degenerated_gcs: (log.collector == Collector::Shenandoah).then_some(degenerated_gcs),
         by_cause,
@@ -507,6 +512,7 @@ mod tests {
             mixed: false,
             times_unclear: false,
             cut_off: false,
+            missing_file: false,
             warnings: Vec::new(),
             max_heap_kb: vec![None],
         }

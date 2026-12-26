@@ -266,6 +266,8 @@ pub struct Log {
     pub times_unclear: bool,
     /// Whether compressed input stops too early, or a line stops before it says what it is about.
     pub cut_off: bool,
+    /// Whether a file from the middle of a JVM run is surely missing.
+    pub missing_file: bool,
     /// Whether a line has a GC id or the input is cut off. If not, there was no GC.
     pub may_have_gc: bool,
     /// Doubts about the input, as plain sentences for the user.

@@ -142,6 +142,7 @@ fn log_of(events: Vec<Event>) -> Log {
         mixed: false,
         times_unclear: false,
         cut_off: false,
+        missing_file: false,
         may_have_gc: true,
         warnings: Vec::new(),
         max_heap_kb: vec![Some(64 << 10); runs as usize],

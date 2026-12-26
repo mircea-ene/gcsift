@@ -55,7 +55,9 @@ pub fn parse<R: BufRead>(mut r: R) -> Result<Log, Error> {
 /// Files are read in the order of their timestamps, or as given where those do not tell.
 pub fn parse_files(paths: &[PathBuf]) -> Result<Log, Error> {
     let mut reader = Reader::new();
-    for file in input::prepare(paths, &mut reader.log.warnings) {
+    let files = input::prepare(paths, &mut reader.log.warnings);
+    reader.lacks_a_number = input::lacks_a_number(&files);
+    for file in files {
         reader.run.start_file(file.name.clone());
         // Each file can be its own JVM, so only what goes on within one counts.
         reader.sequences = Sequences::default();
@@ -114,6 +116,10 @@ struct Reader {
     abandoned: VecDeque<OpenPause>,
     cut_warnings: Warnings,
     gap_warnings: Warnings,
+    /// Whether the numbers of the files show that one is not there.
+    lacks_a_number: bool,
+    /// The latest run in the middle of which a file is surely missing.
+    run_with_gap: Option<u32>,
     sequences: Sequences,
     /// How often an earlier sequence of GC ids went on.
     returns: u32,
@@ -255,6 +261,7 @@ impl Reader {
                 mixed: false,
                 times_unclear: false,
                 cut_off: false,
+                missing_file: false,
                 warnings: Vec::new(),
                 max_heap_kb: vec![None],
             },
@@ -279,6 +286,8 @@ impl Reader {
             abandoned: VecDeque::new(),
             cut_warnings: Warnings::default(),
             gap_warnings: Warnings::default(),
+            lacks_a_number: false,
+            run_with_gap: None,
             sequences: Sequences::default(),
             returns: 0,
             has_just_returned: false,
@@ -876,7 +885,10 @@ impl Reader {
             self.run.extend(l);
             self.restart_before_this_line();
         }
-        if let Some(gap) = l.gc_id.and_then(|id| self.run.note_id(id)) {
+        if let Some(gap) = l.gc_id.and_then(|id| self.run.note_id(id, l)) {
+            if gap.is_one_jvm || self.lacks_a_number {
+                self.run_with_gap = Some(self.log.runs);
+            }
             self.gap_warnings.push(|| {
                 format!(
                     "GC ids jump from {} to {} at the start of {}. A file is missing or from \
@@ -1017,6 +1029,10 @@ impl Reader {
                      log."
                         .to_string(),
                 );
+            } else if let Some(run) = self.run_with_gap {
+                // What seems to be missing comes later if the files are in the wrong order.
+                let later = &self.finished[run as usize..];
+                self.log.missing_file = !later.iter().any(|run| run.headless);
             }
         }
         self.warn_about_unfinished();

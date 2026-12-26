@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 
 use gcsift::model::{Clock, Error, Log};
 use gcsift::parse::{parse, parse_files};
+use gcsift::stats::summarize;
 use tempfile::TempDir;
 
 const YOUNG: &str = "Pause Young (Normal) (G1 Evacuation Pause) 9M->3M(64M) 0.5ms";
@@ -301,6 +302,77 @@ fn missing_rotated_file_is_reported() {
         ("gc.log", &(end.to_string() + &uptime_lines(&[(9.1, 2)]))),
     ]);
     assert_eq!(whole.warnings, [""; 0]);
+}
+
+#[test]
+fn a_file_that_is_surely_missing_fails_the_check() {
+    // Files of three collections each. The JVM started `start` seconds after 11:00.
+    let file = |clocks: &str, start: u64, ids: std::ops::Range<u64>| {
+        let lines = ids.map(|id| {
+            let (wall, uptime) = (start + id, id);
+            let wall = format!("[2026-12-26T11:00:{wall:02}.000+0000]");
+            let uptime = format!("[{uptime}.000s]");
+            let decorators = match clocks {
+                "both" => wall + &uptime,
+                "time" => wall,
+                "uptime" => uptime,
+                _ => String::new(),
+            };
+            format!("{decorators}[info][gc] GC({id}) {YOUNG}\n")
+        });
+        lines.collect::<String>()
+    };
+    let missing = |files: &[(&str, String)]| {
+        let files: Vec<(&str, &str)> = files.iter().map(|(n, t)| (*n, t.as_str())).collect();
+        let got = parse_texts(&files);
+        assert!(!got.mixed);
+        let has_warning = got.warnings.iter().any(|w| w.contains("GC ids jump"));
+        assert!(has_warning, "{:?}", got.warnings);
+        summarize(&got).missing_pauses()
+    };
+    let why = Some("a file of the log is missing".to_string());
+    // Both clocks show that the JVM is the same.
+    let [first, last] = [0..3, 6..9].map(|ids| file("both", 0, ids));
+    assert_eq!(missing(&[("a", first.clone()), ("b", last)]), why);
+    // Another one that started later, whose first files were overwritten.
+    let other = file("both", 20, 6..9);
+    assert_eq!(missing(&[("a", first), ("b", other)]), None);
+    // The numbers of a rotated set.
+    for clocks in ["uptime", "time", "none"] {
+        let [first, second, last] = [0..3, 6..9, 9..12].map(|ids| file(clocks, 0, ids));
+        let files = ["gc.log.0", "gc.log.2", "gc.log"];
+        let set = [first, second, last];
+        let named = |names: [&'static str; 3]| {
+            let files: Vec<_> = names.into_iter().zip(set.clone()).collect();
+            missing(&files)
+        };
+        assert_eq!(named(files), why, "{clocks}");
+        // Without a hole in them, the ids may be those of another JVM.
+        assert_eq!(named(["gc.log.0", "gc.log.1", "gc.log"]), None, "{clocks}");
+        assert_eq!(named(["a.log", "b.log", "c.log"]), None, "{clocks}");
+    }
+    // It is not missing if it comes later.
+    let [first, second, last] = [0..3, 3..6, 6..9].map(|ids| file("none", 0, ids));
+    let files = [("gc.log.0", first), ("gc.log.2", last), ("gc.log", second)];
+    assert_eq!(missing(&files), None);
+    // All that is left of the first file is the end of an old cycle. The collections up to GC(5)
+    // may have ended before it.
+    let [first, last] = [2..3, 6..9].map(|ids| file("both", 0, ids));
+    assert_eq!(missing(&[("a", first), ("b", last)]), None);
+}
+
+#[test]
+fn files_that_start_at_the_same_time_are_put_in_order() {
+    let line = |second: u64, id: u64| {
+        format!(
+            "[2026-12-26T11:00:{second:02}.000+0000][{second}.000s][info][gc] GC({id}) {YOUNG}\n"
+        )
+    };
+    let short = line(1, 0) + &line(1, 1);
+    let long = line(1, 2) + &line(5, 3);
+    let got = parse_texts(&[("b", &long), ("a", &short)]);
+    assert_eq!(got.runs, 1);
+    assert_eq!(got.warnings, ["The files were read in time order: a, b."]);
 }
 
 #[test]
